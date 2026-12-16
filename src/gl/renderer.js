@@ -1,0 +1,1257 @@
+import { TAU, clamp, lerp, ss, n2, add, sub, mul, nrm, cross, dot, mix3, lum, mm, view, persp } from '../core/math';
+import { TEST, COARSE, LOWSKY } from '../core/flags';
+import { WY, PC, BROOK, HS, pondD, forestD, edgeR, pl, ter } from '../world/terrain';
+import { SP } from '../world/species';
+import { trees, far, IK, rings0 } from '../world/layout';
+import { S, W, E, cam, flags } from '../sim/state';
+import { grow, leafState } from '../sim/growth';
+
+// Owns every GPU resource that changes with the frame: ground and canopy maps, render targets,
+// the shadow cascades, the sky painter, the draw passes and the post chain. One render() per frame.
+export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
+  const FLT = gl.FLOAT,
+    HF = gl.HALF_FLOAT,
+    T2 = gl.TEXTURE_2D;
+  const { tex, fbo, bt, VA0 } = h,
+    { tX, tN3, pano, SW, SH, SZ, tS, fSh } = tx,
+    { MS, M, G2, HG } = ground;
+  const { vSolid, nSolid, gA, gB, gC, gP, gF, shr, flw, vQ, TW, mesh, impV, impVE, nImp, nImpE } = geo;
+  // ----- ground and canopy maps
+  const tG2 = tex(MS, MS, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, G2),
+    tH = tex(HS, HS, gl.RG16F, gl.RG, FLT, HG),
+    tM = tex(MS, MS, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, M),
+    CS = 160,
+    can = new Uint8Array(CS * CS * 2);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  const tC = tex(CS, CS, gl.RG8, gl.RG, gl.UNSIGNED_BYTE, can);
+  let site = rings0(0),
+    siteY = 0;
+  const M0 = M.slice();
+  function clearing() {
+    M.set(M0);
+    for (const p of site)
+      if (p[2] > 0.3) {
+        const R = p[2] + 1.8,
+          i0 = (((p[0] - R + 80) / 160) * MS) | 0,
+          j0 = (((p[1] - R + 80) / 160) * MS) | 0,
+          n = (((2 * R) / 160) * MS) | 0;
+        for (let j = j0; j <= j0 + n; j++)
+          for (let i = i0; i <= i0 + n; i++) {
+            if (i < 0 || j < 0 || i >= MS || j >= MS) continue;
+            const d = Math.hypot(((i + 0.5) / MS) * 160 - 80 - p[0], ((j + 0.5) / MS) * 160 - 80 - p[1]),
+              k = (j * MS + i) * 4,
+              e = 1 - ss(p[2] + 0.45, p[2] + 1.7, d),
+              rg = Math.exp(-(((d - p[2]) / 0.22) ** 2));
+            M[k] = M[k] * (1 - 0.7 * e + 0.55 * rg * e);
+            M[k + 1] = M[k + 1] * (1 - e);
+            M[k + 2] = M[k + 2] * (1 - 0.8 * e);
+          }
+      }
+    for (const t of trees) {
+      const R = 1.5,
+        i0 = (((t.x - R + 80) / 160) * MS) | 0,
+        j0 = (((t.z - R + 80) / 160) * MS) | 0,
+        n = (((2 * R) / 160) * MS) | 0;
+      for (let j = j0; j <= j0 + n; j++)
+        for (let i = i0; i <= i0 + n; i++) {
+          if (i < 0 || j < 0 || i >= MS || j >= MS) continue;
+          const d =
+              Math.hypot(((i + 0.5) / MS) * 160 - 80 - t.x, ((j + 0.5) / MS) * 160 - 80 - t.z) +
+              0.25 * (n2(i * 0.5, j * 0.5) - 0.5),
+            k = (j * MS + i) * 4;
+          M[k] = Math.min(M[k], M0[k] * ss(0.12, 0.75, d));
+          M[k + 1] = Math.min(M[k + 1], M0[k + 1] * ss(0.7, 1.5, d));
+          M[k + 2] = Math.min(M[k + 2], M0[k + 2] * ss(0.4, 1.1, d));
+        }
+    }
+    bt(3, tM);
+    gl.texSubImage2D(T2, 0, 0, 0, MS, MS, gl.RGBA, gl.UNSIGNED_BYTE, M);
+  }
+  const can0 = new Uint8Array(CS * CS * 2);
+  for (let j = 0; j < CS; j++)
+    for (let i = 0; i < CS; i++) {
+      const f = forestD(i - 79.5, j - 79.5) + 2.2 * (n2(i * 0.4, j * 0.4) - 0.5),
+        v = ss(-3.5, 4, f);
+      can0[(j * CS + i) * 2] = v * 195;
+      can0[(j * CS + i) * 2 + 1] = v * 235;
+    }
+  function canopy() {
+    can.set(can0);
+    const s = E.season;
+    for (const t of trees) {
+      const g = t.gc;
+      if (g < 0.06 || t.dead) continue;
+      const q = SP[t.k],
+        R = (t.bush ? 0.8 : 1) * q.R * q.H * g * t.sc * 1.08,
+        ls = leafState(t.k, t, s),
+        a = 255 * ss(0.05, 0.3, g);
+      const dens = 0.4 + 0.5 * ls.amt;
+      const x0 = t.x + 80,
+        z0 = t.z + 80;
+      for (let j = Math.max(0, (z0 - R - 2) | 0); j < Math.min(CS, z0 + R + 2); j++)
+        for (let i = Math.max(0, (x0 - R - 2) | 0); i < Math.min(CS, x0 + R + 2); i++) {
+          const d = Math.hypot(i + 0.5 - x0, j + 0.5 - z0) / R,
+            k = (j * CS + i) * 2;
+          can[k] = Math.max(can[k], a * dens * (1 - ss(0.35, 1.12, d)));
+          if (!q.ever) can[k + 1] = Math.max(can[k + 1], a * (1 - ss(0.6, 1.5, d)));
+        }
+    }
+    bt(4, tC);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(T2, 0, 0, 0, CS, CS, gl.RG, gl.UNSIGNED_BYTE, can);
+  }
+
+  // ----- render targets
+  let hist = 0,
+    hi = 0,
+    PVP = null,
+    ad = 1,
+    S_gi = 1;
+  let RW = 0,
+    RH = 0,
+    rs = COARSE && !TEST ? 0.75 : 1,
+    ql = window.__ql ?? (COARSE && !TEST ? 0.55 : TEST ? 0.85 : 1.15),
+    // FULL: everything is drawn at its highest detail at every distance, so nothing changes as the camera approaches
+    FULL = window.__full ?? !COARSE,
+    tg = null;
+  const SAMP = Math.min(4, Math.max(...gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES), 0));
+  function targets(w, h) {
+    if (tg) {
+      for (const t of tg.tx) gl.deleteTexture(t);
+      for (const r of tg.rb) gl.deleteRenderbuffer(r);
+      for (const f of tg.fb) gl.deleteFramebuffer(f);
+    }
+    const o = { tx: [], rb: [], fb: [] };
+    const T = (w, h, op) => {
+        const t = tex(w, h, gl.RGBA16F, gl.RGBA, HF, null, op);
+        o.tx.push(t);
+        const f = fbo(t);
+        o.fb.push(f);
+        return { t, f, w, h };
+      },
+      R = (f, s, n, w, h) => {
+        const r = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, r);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, f, w, h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, s, gl.RENDERBUFFER, r);
+        o.rb.push(r);
+      };
+    o.col = T(w, h);
+    {
+      const t = gl.createTexture();
+      bt(11, t);
+      gl.texStorage2D(T2, 1, gl.DEPTH_COMPONENT24, w, h);
+      for (const a of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(T2, a, gl.NEAREST);
+      for (const a of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(T2, a, gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, o.col.f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, T2, t, 0);
+      o.tx.push(t);
+      o.dep = t;
+    }
+    o.cmp = T(w, h);
+    o.h = [T(w, h), T(w, h)];
+    o.lens = T(w, h);
+    o.gi = T(Math.max(2, w >> 1), Math.max(2, h >> 1));
+    o.vol = T(Math.max(2, w >> 1), Math.max(2, h >> 1));
+    o.mt = T(16, 9);
+    hist = 0;
+    o.ms = gl.createFramebuffer();
+    o.fb.push(o.ms);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, o.ms);
+    R(gl.RGBA16F, gl.COLOR_ATTACHMENT0, SAMP, w, h);
+    R(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT, SAMP, w, h);
+    const rw = Math.max(16, w >> 1),
+      rh = Math.max(16, h >> 1);
+    o.rf = T(rw, rh, { mip: 6 });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, o.rf.f);
+    R(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT, 0, rw, rh);
+    o.dn = [];
+    o.up = [];
+    let a = w,
+      b = h;
+    for (let i = 0; i < 6; i++) {
+      a = Math.max(2, a >> 1);
+      b = Math.max(2, b >> 1);
+      o.dn.push(T(a, b));
+      if (i < 5) o.up.push(T(a, b));
+    }
+    tg = o;
+    RW = w;
+    RH = h;
+  }
+
+  // ----- camera
+  let C = {},
+    fr = 0;
+  function camera(asp) {
+    const cp = Math.cos(cam.pitch),
+      gy = Math.max(pl(cam.x, cam.z), WY),
+      t = [cam.x, gy + cam.h, cam.z];
+    const p = add(t, [cp * Math.sin(cam.yaw), Math.sin(cam.pitch), cp * Math.cos(cam.yaw)], cam.d);
+    {
+      const l = Math.hypot(p[0], p[2]),
+        m = edgeR(Math.atan2(p[2], p[0])) - 1.2;
+      if (l > m) {
+        p[0] *= m / l;
+        p[2] *= m / l;
+      }
+      p[1] = Math.min(p[1], gy + 16);
+    }
+    p[1] = Math.max(
+      p[1],
+      Math.max(Math.hypot(p[0], p[2]) < 79 ? pl(p[0], p[2]) : ter(p[0], p[2]), WY) + 0.3 + 0.3 * (W.cover || 0),
+    );
+    const w = nrm(sub(t, p)),
+      u = nrm(cross(w, [0, 1, 0])),
+      v = cross(u, w);
+    const fy = 0.43 * (asp < 1.15 ? Math.min(1.6, 1.15 / asp) : 1),
+      fx = fy * asp;
+    const V = view(p, u, v, w),
+      P = persp(fx, fy, 0.12, 700);
+    const VN = mm(P, V);
+    const hl = (i, b) => {
+        let f = 1,
+          r = 0;
+        while (i) {
+          f /= b;
+          r += f * (i % b);
+          i = (i / b) | 0;
+        }
+        return r;
+      },
+      q = (fr % 16) + 1;
+    const j = [((hl(q, 2) - 0.5) * 2) / RW, ((hl(q, 3) - 0.5) * 2) / RH];
+    P[8] = -j[0];
+    P[9] = -j[1];
+    return { p, u, v, w, fx, fy, V, P, VP: mm(P, V), VN, j, t };
+  }
+  const vis = (VP, x, y, z, r) => {
+    for (let k = 0; k < 4; k++) {
+      const i = k >> 1,
+        s = k & 1 ? -1 : 1;
+      const a = VP[3] + s * VP[i],
+        b = VP[7] + s * VP[4 + i],
+        c = VP[11] + s * VP[8 + i],
+        d = VP[15] + s * VP[12 + i];
+      if (a * x + b * y + c * z + d < -r * Math.hypot(a, b, c)) return false;
+    }
+    return VP[3] * x + VP[7] * y + VP[11] * z + VP[15] > -r;
+  };
+  function cascade(R, c) {
+    const L = E.L,
+      u = nrm(cross(L, [0, 1, 0.01])),
+      v = cross(u, L);
+    const px = (2 * R) / SZ;
+    let a = dot(u, c),
+      b = dot(v, c);
+    a = Math.round(a / px) * px;
+    b = Math.round(b / px) * px;
+    const d = dot(L, c);
+    const D = R + 90;
+    return new Float32Array([
+      u[0] / R,
+      v[0] / R,
+      -L[0] / D,
+      0,
+      u[1] / R,
+      v[1] / R,
+      -L[1] / D,
+      0,
+      u[2] / R,
+      v[2] / R,
+      -L[2] / D,
+      0,
+      -a / R,
+      -b / R,
+      d / D,
+      1,
+    ]);
+  }
+  let S0, S1;
+  const com = (id, VP, eye, clip) => {
+    const q = PG[clip > -90 && PG[id + 'C'] ? id + 'C' : id],
+      u = q.u;
+    gl.useProgram(q.p);
+    const f = (n, v) => {
+        const l = u(n);
+        if (l) gl.uniform1f(l, v);
+      },
+      v3 = (n, v) => {
+        const l = u(n);
+        if (l) gl.uniform3fv(l, v);
+      };
+    gl.uniformMatrix4fv(u('uVP'), false, VP);
+    if (u('uS0')) gl.uniformMatrix4fv(u('uS0'), false, S0);
+    if (u('uS1')) gl.uniformMatrix4fv(u('uS1'), false, S1);
+    v3('uCam', eye);
+    v3('uL', E.L);
+    v3('uLE', E.LE);
+    if (u('uWd')) gl.uniform2f(u('uWd'), 0.86, -0.51);
+    if (u('uCO')) gl.uniform2f(u('uCO'), S.t * 0.0032, S.t * -0.0016);
+    f('uSkM', skM);
+    f('uSnow', W.cover);
+    f('uWet', W.wet);
+    f('uFog', 0.0008 + 0.006 * W.rain + 0.009 * W.snow + 0.02 * W.fog * W.fog + 0.0004 * W.cov);
+    f('uT', S.t);
+    f('uWind', W.wind);
+    f('uCov', W.cov);
+    f('uFlash', W.fl);
+    f('uClip', clip);
+    f('uSeason', E.season);
+    f('uFrost', W.frost || 0);
+    f('uYr', Math.floor(S.T + 0.2)); // the flower year turns in December, when nothing is in bloom, so no pattern jumps
+    f('uShK', E.shK);
+    f('uShPx', 1 / SZ);
+    v3('uGr', E.g1);
+    v3('uGr2', E.g2);
+    return q;
+  };
+  const lb = (a, x) => {
+    let l = 0,
+      h = a.length;
+    while (l < h) {
+      const m = (l + h) >> 1;
+      if (a[m] < x) l = m + 1;
+      else h = m;
+    }
+    return l;
+  };
+  let drawn = 0;
+  const p2 = (x) => 1 << Math.floor(Math.log2(x) + 0.0001); // largest power of two <= x
+  function drawTrees(list, VP, eye, clip, sh, lq, bk, inner) {
+    const s = E.season;
+    const vs = [];
+    for (const t of list) {
+      const g = t.gc;
+      if (g <= 0.004) continue;
+      const q = SP[t.k],
+        h = q.H * g * t.sc,
+        r = h * 0.62 + 0.4;
+      if (!vis(VP, t.x, t.y + h * 0.5, t.z, r)) continue;
+      // outer cascade: a caster whose whole shadow column lies well inside the inner cascade's sharp zone is never
+      // looked up there (shadow() and the light shafts read the outer map only beyond 0.8 of the inner one)
+      if (inner) {
+        const y = t.y + h * 0.5,
+          ax = inner[0] * t.x + inner[4] * y + inner[8] * t.z + inner[12],
+          ay = inner[1] * t.x + inner[5] * y + inner[9] * t.z + inner[13],
+          rr = r * Math.hypot(inner[0], inner[4], inner[8]);
+        if (Math.max(Math.abs(ax), Math.abs(ay)) + rr < 0.76) continue;
+      }
+      const d = Math.max(0.5, Math.hypot(t.x - eye[0], t.z - eye[2]) - h * 0.3) * (t.bush ? 1.5 : 1);
+      vs.push([t, g, q, d, h]);
+    }
+    // nearest first, so crowns behind crowns are rejected by the depth test before they are shaded
+    if (!sh && !bk) vs.sort((a, b) => a[3] - b[3]);
+    const pop = (t) =>
+      t.pop == null
+        ? 1
+        : ((p) => (p >= 1 ? 1 : 1 - Math.pow(1 - p, 3) * Math.cos(p * 7)))(clamp((S.t - t.pop) / 1.3, 0, 1));
+    let p = com(bk ? 'treeB' : sh ? 'treeS' : 'tree', VP, eye, clip),
+      u = p.u;
+    if (bk) gl.uniform3fv(u('uBr'), bk);
+    gl.uniform1f(u('uBk'), 0);
+    for (const [t, g, q, d, h] of vs) {
+      const m = t.mesh || (t.mesh = mesh(t.k, t.i));
+      const z = sh
+        ? lq > 2
+          ? 40
+          : lq > 1.5
+            ? 16
+            : 8
+        : (d / (1 + h * 0.1)) * lq * (q.ever || (E.season > 0.06 && E.season < 0.7) ? 1 : 0.45);
+      const fl = FULL && !bk && !sh && lq < 2,
+        L = fl ? 0 : z < 7 ? 0 : z < 15 ? 1 : z < 34 ? 2 : 3;
+      gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
+      gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, 0);
+      if (!sh) {
+        gl.uniform1f(u('uBk'), q.bark);
+        gl.uniform3fv(u('uBc'), q.bc);
+      }
+      gl.bindVertexArray(m.v);
+      gl.drawElements(gl.TRIANGLES, m.lod[L], gl.UNSIGNED_INT, 0);
+      drawn += m.lod[L] / 3;
+    }
+    {
+      p = com(bk ? 'leafB' : sh ? 'leafS' : 'leaf', VP, eye, clip);
+      u = p.u;
+      if (bk) gl.uniform3fv(u('uBr'), bk);
+      else if (!sh) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      for (const [t, g, q, d, h] of vs) {
+        const m = t.mesh,
+          ls = leafState(t.k, t, s);
+        if (ls.amt < 0.01 && ls.bl < 0.01) continue;
+        const a = lb(m.tbs, g - q.life),
+          b = lb(m.tbs, g);
+        if (b <= a) continue;
+        const fl = FULL && !bk && !sh && lq < 2;
+        // broadleaf clusters thin once a leaf is under ~3 px; survivors grow by sqrt(kc) (uKS) so the crown keeps its coverage
+        const kc = fl && q.ty !== 4 ? clamp(Math.pow((3 * 0.86 * d) / (RH * q.L), 2), 1, 16) : 1;
+        let k = fl ? p2(kc) : sh ? (lq > 2 ? 2 : 1) : p2(clamp((d * lq) / (q.ty === 4 ? 30 : 21) / Math.sqrt(ql), 1, 8));
+        // full detail: beyond 10 m a leaf is a few pixels wide and its curl is invisible, so it is drawn flat (same count, size, colour)
+        const li = sh ? 2 : fl ? (d > 10 ? 1 : 0) : d * lq > 19 ? 2 : d * lq < 7 ? 0 : 1,
+          nd = q.ty === 4 && !sh && !bk && li < 2, // conifers in view: real needles at every distance
+          kn = fl ? clamp(d / 8, 1, 8) : 1, // needle thinning: survivors widen by kn so a shoot covers the same area
+          ni = nd ? 4 + (kn < 2 ? (d < 8 ? 0 : 1) : kn < 4 ? 2 : kn < 8 ? 3 : 4) : li,
+          L = q.m[ni],
+          nL = li === 2 ? 3 : q.nl,
+          lk = li === 2 ? Math.sqrt(q.nl / 3) * 0.94 : 1;
+        if (li === 2 && !sh && !fl) k = Math.max(1, k >> 1);
+        gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
+        gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, 0);
+        // young trees carry few leaves per shoot: retire the same random leaves the autumn drop would, so they fill in smoothly with age
+        gl.uniform4f(u('uLf'), q.L, q.W, ls.amt * (q.ever ? 1 : lerp(0.07, 1, ss(0.1, 0.75, g))), ls.aut);
+        gl.uniform4f(u('uSp'), nL, q.twig / lk, 1, q.ty);
+        gl.uniform2f(u('uBl'), ls.bl, 0);
+        gl.uniform1f(u('uLife'), q.life);
+        gl.uniform1f(u('uH'), q.H);
+        gl.uniform1f(u('uDrp'), q.drp);
+        gl.uniform1f(u('uKS'), (lk * Math.sqrt(fl ? kc : k) * clamp(0.36 + g * 1.2, 0.5, 1) * lerp(0.75, 1, ss(0.15, 0.5, g))) / t.sc);
+        if (!sh) {
+          gl.uniform3fv(u('uCg'), ls.c);
+          gl.uniform3fv(u('uCa'), q.a1);
+          gl.uniform3fv(u('uCb'), q.a2);
+        }
+        if (u('uNd')) gl.uniform1f(u('uNd'), nd ? L.nn : 0);
+        if (u('uKn')) gl.uniform1f(u('uKn'), kn);
+        gl.bindVertexArray(m.lv[ni]);
+        gl.bindBuffer(gl.ARRAY_BUFFER, m.cb);
+        const a0 = Math.ceil(a / k) * k;
+        if (a0 >= b) continue;
+        if (u('uTh')) gl.uniform3f(u('uTh'), kc, a0, k);
+        const st = 24 * k,
+          o = a0 * 24;
+        gl.vertexAttribPointer(1, 4, FLT, false, st, o);
+        gl.vertexAttribPointer(2, 4, gl.BYTE, true, st, o + 16);
+        gl.vertexAttribPointer(3, 1, FLT, false, st, o + 20);
+        const n = Math.floor((b - a0 - 1) / k) + 1;
+        gl.drawElementsInstanced(gl.TRIANGLES, L.n, gl.UNSIGNED_SHORT, 0, n);
+        drawn += (L.n / 3) * n;
+      }
+    }
+    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    // twigs
+    if (u('uTwig')) gl.uniform1f(u('uTwig'), 1);
+    for (const [t, g, q, d, h] of vs) {
+      if (t.dead === 1 || q.ty === 4) continue;
+      const m = t.mesh,
+        ls = leafState(t.k, t, s),
+        bare = 1 - ls.amt;
+      // full detail keeps every twig, except inside a crown in full leaf beyond 30 m, where the leaves hide them anyway
+      if (sh ? bare < 0.5 : FULL && !bk && lq < 2 ? bare < 0.2 && d > 30 : d * lq > lerp(13, 46, bare)) continue;
+      const a = lb(m.tbs, g - q.life + 0.04),
+        b = lb(m.tbs, g);
+      if (b <= a) continue;
+      // young trees carry few twigs: the brush of fine twigs only builds up as the crown matures
+      const k = Math.max(g < 0.3 ? 8 : g < 0.5 ? 4 : g < 0.7 ? 2 : 1, (FULL && !bk && lq < 2) || sh ? 1 : p2(clamp((d * lq) / lerp(7, 12, bare) / Math.sqrt(ql), 1, 8)));
+      gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
+      gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, 0);
+      gl.uniform4f(u('uSp'), q.nl, q.twig, 1, q.ty);
+      gl.uniform1f(u('uLife'), q.life);
+      gl.uniform1f(u('uH'), q.H);
+      gl.uniform1f(u('uDrp'), q.drp);
+      gl.uniform1f(u('uKS'), clamp(0.5 + g * 1.1, 0.5, 1) / t.sc); // thinned twigs stay their real length: no long loose sticks on young trees
+      if (u('uCb')) gl.uniform3fv(u('uCb'), q.bc);
+      gl.bindVertexArray(m.lv[3]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, m.cb);
+      const a0 = Math.ceil(a / k) * k;
+      if (a0 >= b) continue;
+      const st = 24 * k,
+        o = a0 * 24;
+      gl.vertexAttribPointer(1, 4, FLT, false, st, o);
+      gl.vertexAttribPointer(2, 4, gl.BYTE, true, st, o + 16);
+      gl.vertexAttribPointer(3, 1, FLT, false, st, o + 20);
+      const n = Math.floor((b - a0 - 1) / k) + 1;
+      gl.drawElementsInstanced(gl.TRIANGLES, TW.n, gl.UNSIGNED_SHORT, 0, n);
+      drawn += (TW.n / 3) * n;
+    }
+    if (u('uTwig')) gl.uniform1f(u('uTwig'), 0);
+  }
+  function drawSolid(VP, eye, clip, sh) {
+    const p = com(sh ? 'solidS' : 'solid', VP, eye, clip),
+      u = p.u,
+      s = E.season;
+    gl.uniform2f(
+      u('uRd'),
+      lerp(0.55, 1, ss(0.08, 0.28, s) * (1 - ss(0.72, 0.85, s) * 0.45) * (1 - ss(0.86, 1, s))),
+      ss(0.12, 0.3, s) * (1 - ss(0.56, 0.68, s)),
+    );
+    if (!sh) {
+      gl.uniform1f(u('uLit'), Math.max(ss(0.56, 0.68, s), 1 - ss(0.05, 0.22, s)));
+      gl.uniform3fv(u('uLc'), mix3([0.3, 0.155, 0.05], [0.13, 0.085, 0.05], s > 0.5 ? ss(0.72, 0.9, s) : 1));
+    }
+    gl.bindVertexArray(vSolid);
+    if (sh) gl.drawElements(gl.TRIANGLES, nSolid - solid.nt, gl.UNSIGNED_INT, solid.nt * 4);
+    else gl.drawElements(gl.TRIANGLES, nSolid, gl.UNSIGNED_INT, 0);
+  }
+  function drawSky(mir) {
+    const p = com('sky', C.VP, C.p, -99),
+      u = p.u;
+    gl.uniform3fv(u('uU'), C.u);
+    gl.uniform3fv(u('uV'), C.v);
+    gl.uniform3fv(u('uW'), C.w);
+    gl.uniform2f(u('uF'), C.fx, C.fy);
+    gl.uniform1f(u('uMir'), mir);
+    gl.uniform2fv(u('uJ'), C.j);
+    gl.uniform3fv(u('uSD'), E.sun);
+    gl.uniform3fv(u('uSC'), E.sE);
+    gl.uniform3fv(u('uMD'), E.moon);
+    gl.uniform1f(u('uNight'), E.night * (1 - W.fog * 0.8));
+    gl.uniform1f(u('uRot'), (S.tod / 24) * TAU);
+    gl.bindVertexArray(VA0);
+    gl.depthFunc(gl.LEQUAL);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  function drawGrass() {
+    const p = com('grass', C.VP, C.p, -99),
+      u = p.u,
+      s = E.season;
+    // season curves meet at the year wrap (s = 0 is 1 March): through winter last year's grass is matted down by snow
+    // and frost onto the early-spring state, which keeps a straw thatch and some standing dead stems
+    const lw = ss(0.85, 1, s),
+      gh = lerp(0.66, 1.18, ss(0.04, 0.3, s)) * (1 - 0.38 * ss(0.6, 0.85, s)) * (1 - 0.09 * lw),
+      den = lerp(1.0, 1.55, ss(0.08, 0.3, s) * (1 - 0.7 * ss(0.58, 0.8, s))) * (1 - 0.06 * lw),
+      list = [];
+    gl.uniform4f(
+      u('uGs'),
+      gh * (1 - 0.12 * W.cover),
+      lerp(0.42, 1, ss(0.12, 0.34, s)) * (1 - 0.35 * ss(0.6, 0.8, s)) * (1 - 0.35 * lw),
+      // late winter into early spring: last year's grass lies matted where the snow pressed it down
+      1 + 0.5 * W.wet + 0.5 * W.cover + 0.7 * ss(0.8, 0.95, s) + 0.7 * (1 - ss(0.04, 0.14, s)) * (s < 0.5 ? 1 : 0),
+      0,
+    );
+    const cx = Math.floor(C.p[0] / 4),
+      cz = Math.floor(C.p[2] / 4);
+    for (let j = -20; j < 20; j++)
+      for (let i = -20; i < 20; i++) {
+        const x = i * 4 + 2,
+          z = j * 4 + 2,
+          d = Math.hypot(x - C.p[0], z - C.p[2]);
+        if (Math.hypot(x, z) > 44) continue; // the whole meadow, wherever the camera stands
+        if (!vis(C.VP, x, pl(x, z) + 0.2, z, 3.1)) continue;
+        if (pondD(x, z) < -3.2) continue;
+        list.push([d, i, j, x, z]);
+      }
+    list.sort((a, b) => a[0] - b[0]);
+    let cur = null;
+    for (const [d, i, j, x, z] of list) {
+      // instances needed by the chunk's nearest blade; each blade then thins itself by its own distance (grass.vs)
+      const dd = Math.max(d - 3.8, 0),
+        mul = ql * den * (forestD(x, z) > 6 ? 0.35 : 1),
+        n = clamp(3800 * Math.pow(7 / Math.max(dd, 7), 1.05), 380, 3800) * mul,
+        m = dd < 16 ? gA : dd < 34 ? gB : gC;
+      if (m !== cur) {
+        gl.bindVertexArray(m.v);
+        cur = m;
+      }
+      gl.uniform2i(u('uCh'), i, j);
+      gl.uniform4f(u('uN'), n, 0, mul, 3800);
+      gl.drawElementsInstanced(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0, Math.ceil(n));
+      drawn += (m.n / 3) * n;
+    }
+    if (s > 0.0) {
+      const q = com('flower', C.VP, C.p, -99),
+        v = q.u;
+      gl.uniform4fv(v('uFb'), E.fl);
+      gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      gl.bindVertexArray(flw.v);
+      for (const [d, i, j] of list) {
+        const n = Math.round(520 * Math.min(1, ql + 0.1)) * clamp(Math.pow(14 / Math.max(d - 3.8, 14), 1.2), 0.12, 1);
+        gl.uniform2i(v('uCh'), i, j);
+        gl.uniform4f(v('uN'), Math.round(520 * Math.min(1, ql + 0.1)), 0, 0, 0);
+        gl.drawElementsInstanced(gl.TRIANGLES, flw.n, gl.UNSIGNED_SHORT, 0, Math.ceil(n));
+      }
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    }
+  }
+  const rings = Array.from({ length: 8 }, () => [0, 0, -99, 0]);
+  let ri = 0;
+  function drawPlants() {
+    const s = E.season,
+      up = ss(0.09, 0.24, s) * (1 - 0.8 * ss(0.7, 0.8, s)) * (1 - ss(0.86, 1, s)),
+      p = com('plant', C.VP, C.p, -99),
+      u = p.u;
+    gl.uniform4f(u('uPl'), up, Math.min(1, ss(0.5, 0.64, s) + (1 - ss(0.1, 0.2, s))), ss(0.07, 0.2, s) * (1 - ss(0.6, 0.74, s)), 0);
+    gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    gl.bindVertexArray(gP.v);
+    for (let j = -16; j < 16; j++)
+      for (let i = -16; i < 16; i++) {
+        const x = i * 4 + 2,
+          z = j * 4 + 2,
+          d = Math.hypot(x - C.p[0], z - C.p[2]);
+        if (Math.hypot(x, z) > 44 || !vis(C.VP, x, pl(x, z) + 0.4, z, 3.2)) continue;
+        const n = Math.round((FULL ? 64 : clamp(64 * (1.15 - d / 64), 12, 64)) * ql);
+        gl.uniform2i(u('uCh'), i, j);
+        // near chunks: ferns as real geometry, the other plants as cards; far chunks: everything as cards
+        const nr = FULL || d < 24;
+        gl.uniform4f(u('uN'), n, 1, nr ? 2 : 0, 0);
+        gl.drawElementsInstanced(gl.TRIANGLES, gP.n, gl.UNSIGNED_SHORT, 0, n);
+        drawn += (gP.n / 3) * n;
+        if (nr) {
+          gl.bindVertexArray(gF.v);
+          gl.uniform4f(u('uN'), n, 1, 1, 0);
+          gl.drawElementsInstanced(gl.TRIANGLES, gF.n, gl.UNSIGNED_SHORT, 0, n);
+          drawn += (gF.n / 3) * n;
+          gl.bindVertexArray(gP.v);
+        }
+      }
+    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    const g = ss(0.49, 0.57, s) * (1 - ss(0.71, 0.76, s)) * (1 - W.cover);
+    if (g > 0.02) {
+      const q = com('shroom', C.VP, C.p, -99),
+        v = q.u;
+      gl.uniform4fv(v('uSt'), site.flat());
+      gl.uniform1f(v('uGrow'), g);
+      gl.bindVertexArray(shr.v);
+      gl.drawElementsInstanced(gl.TRIANGLES, shr.n, gl.UNSIGNED_SHORT, 0, 480);
+    }
+  }
+  // ----- the wood beyond: every species photographed from eight sides, with and without leaves
+  const IC = LOWSKY && !TEST ? 160 : 320,
+    tI = [0, 1].map((i) => {
+      const t = gl.createTexture();
+      bt(14 + i, t, gl.TEXTURE_2D_ARRAY);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 7, gl.RGBA8, IC * 4, IC * 2, 12);
+      for (const [a, b] of [
+        [gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR],
+        [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+        [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+        [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+      ])
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, a, b);
+      return t;
+    }),
+    impZ = [];
+  function bakeWood() {
+    const f = gl.createFramebuffer(),
+      r = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, r);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, IC * 4, IC * 2);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    const os = E.season,
+      ow = W.wind;
+    W.wind = 0;
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LEQUAL);
+    IK.forEach((k, L) => {
+      const q = SP[k],
+        g = 0.95,
+        H = q.H * g * 1.1,
+        Wd = Math.max(q.R * q.H * g * 1.32, H * 0.24);
+      impZ.push(Wd, H);
+      for (let b = 0; b < 2; b++) {
+        E.season = b ? 0.9 : 0.32;
+        const t = { x: 0, y: 0, z: 0, k, i: 0, rot: 0, sc: 1, ph: 0, gc: g, bush: 0, dead: b && !q.ever ? 2 : 0 };
+        for (let i = 0; i < 2; i++)
+          gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, tI[i], 0, L * 2 + b);
+        gl.viewport(0, 0, IC * 4, IC * 2);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        for (let a = 0; a < 8; a++) {
+          const an = (a / 8) * TAU,
+            F = [Math.sin(an), 0, Math.cos(an)],
+            Rt = [F[2], 0, -F[0]];
+          gl.viewport((a % 4) * IC, (a >> 2) * IC, IC, IC);
+          const D = 40,
+            VP = new Float32Array([
+              Rt[0] / Wd,
+              0,
+              -F[0] / D,
+              0,
+              0,
+              2 / H,
+              0,
+              0,
+              Rt[2] / Wd,
+              0,
+              -F[2] / D,
+              0,
+              0,
+              -1,
+              0,
+              1,
+            ]);
+          drawTrees([t], VP, [F[0] * 3, H * 0.5, F[2] * 3], -99, false, 0.01, Rt);
+        }
+      }
+    });
+    E.season = os;
+    W.wind = ow;
+    for (const i of [0, 1]) {
+      bt(14 + i, tI[i], gl.TEXTURE_2D_ARRAY);
+      gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    }
+    gl.deleteFramebuffer(f);
+    gl.deleteRenderbuffer(r);
+  }
+  function drawWood(VP, eye, clip, edge) {
+    const p = com('imp', VP, eye, clip),
+      u = p.u,
+      s = E.season,
+      a = [],
+      b = [],
+      c = [],
+      z = [];
+    for (const k of IK) {
+      const l = leafState(k, { x: 1, z: 1 }, s),
+        q = SP[k];
+      a.push(...l.c);
+      b.push(...q.a1);
+      c.push(...q.a2);
+      z.push(l.amt, l.aut);
+    }
+    const pad = (x, n) => {
+      while (x.length < n) x.push(0);
+      return new Float32Array(x);
+    };
+    gl.uniform3fv(u('uPg'), pad(a, 21));
+    gl.uniform3fv(u('uPa'), pad(b, 21));
+    gl.uniform3fv(u('uPb'), pad(c, 21));
+    gl.uniform2fv(u('uPs'), pad(z, 14));
+    gl.uniform2fv(u('uSz'), pad([...impZ], 14));
+    gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    gl.bindVertexArray(impV);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nImp);
+    if (edge) {
+      gl.bindVertexArray(impVE);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nImpE);
+    }
+    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+  }
+  function drawWater() {
+    const p = com('water', C.VP, C.p, -99),
+      u = p.u;
+    bt(7, tg.rf.t);
+    gl.uniform2f(u('uRes'), RW, RH);
+    gl.uniform1f(u('uIce'), W.ice);
+    gl.uniform1f(u('uRain'), W.rain);
+    gl.uniform4fv(u('uRings'), rings.flat());
+    gl.bindVertexArray(vQ);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.ONE_MINUS_DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.BLEND);
+  }
+  function partList() {
+    const s = E.season,
+      L = [];
+    if (W.rain > 0.03) L.push([0, [22, 14, 22], 2600 * W.rain]);
+    if (W.snow > 0.03) L.push([1, [20, 12, 20], 9500 * W.snow]);
+    const fall = ss(0.55, 0.6, s) * (1 - ss(0.72, 0.78, s)),
+      pet = ss(0.13, 0.155, s) * (1 - ss(0.19, 0.22, s));
+    if (fall > 0.02) L.push([2, [26, 10, 26], 500 * fall, [0.42, 0.2, 0.04]]);
+    else if (pet > 0.02) L.push([2, [26, 8, 26], 380 * pet, [0.85, 0.66, 0.7]]);
+    const ff =
+      (1 - E.night) *
+      (ss(0.17, 0.21, s) * (1 - ss(0.27, 0.31, s)) + 0.7 * ss(0.36, 0.4, s) * (1 - ss(0.47, 0.52, s))) *
+      (1 - W.rain) *
+      (1 - W.fog);
+    if (ff > 0.05) L.push([3, [26, 6, 26], 240 * ff]);
+    return L;
+  }
+  function drawParts() {
+    const L = partList();
+    if (!L.length) return;
+    gl.enable(gl.BLEND);
+    gl.depthMask(false);
+    for (const [ty, b, n, c] of L) {
+      const p = com('part', C.VP, C.p, -99),
+        u = p.u;
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      gl.uniform1f(u('uTy'), ty);
+      gl.uniform3fv(u('uBx'), b);
+      gl.uniform3fv(u('uRt'), C.u);
+      gl.uniform3fv(u('uUp'), C.v);
+      if (u('uLc')) gl.uniform3fv(u('uLc'), c || [1, 1, 1]);
+      gl.bindVertexArray(vQ);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.ceil(n));
+    }
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
+  // ----- sky painting
+  let pa = 0,
+    pb = 1,
+    pc = 2,
+    row = 0,
+    skM = 1,
+    bandT = 0,
+    skN = 0;
+  function skyBand(n) {
+    const p = PG.pano,
+      u = p.u;
+    gl.useProgram(p.p);
+    if (row === 0) bandT = S.t;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, pano[pc].f);
+    gl.viewport(0, 0, SW, SH);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, row, SW, n);
+    if (row === 0) {
+      skyU = {
+        sun: E.sun,
+        L: E.L,
+        LE: E.day ? E.LEc : mul(E.LEc, 0.45),
+        hill: E.hill,
+        cov: W.cov,
+        dk: W.dark,
+        nt: E.night,
+        fog: W.fog,
+        t: S.t,
+      };
+    }
+    const q = skyU;
+    gl.uniform3fv(u('uSun'), q.sun);
+    gl.uniform3fv(u('uLd'), q.L);
+    gl.uniform3fv(u('uLc'), q.LE);
+    gl.uniform3fv(u('uHill'), q.hill);
+    gl.uniform2f(u('uRes'), SW, SH);
+    gl.uniform2f(u('uOff'), q.t * 0.0032 * 1.4, q.t * -0.0016 * 1.4);
+    gl.uniform1f(u('uCv'), q.cov);
+    gl.uniform1f(u('uDk'), q.dk);
+    gl.uniform1f(u('uNt'), q.nt);
+    gl.uniform1f(u('uFl'), W.fl * 0.6);
+    gl.uniform1f(u('uHz'), 1 + 4 * q.fog);
+    gl.uniform1f(u('uMorph'), q.t * 0.004);
+    gl.uniform1i(u('uSt'), LOWSKY ? 44 : 56);
+    bt(12, tN3, gl.TEXTURE_3D);
+    gl.bindVertexArray(VA0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST);
+    row += n;
+    if (row >= SH) {
+      row = 0;
+      bt(0, pano[pc].t);
+      gl.generateMipmap(T2);
+      const o = pa;
+      pa = pb;
+      pb = pc;
+      pc = o;
+      skN++;
+      return true;
+    }
+    return false;
+  }
+  let skyU = null;
+  const skyAll = () => {
+    row = 0;
+    skyBand(SH);
+    const k = pa;
+    skM = 1;
+    return k;
+  };
+
+  // ----- one frame
+  function bindAll() {
+    bt(11, null);
+    bt(0, pano[pa].t);
+    bt(1, pano[pb].t);
+    bt(2, tH);
+    bt(3, tM);
+    bt(4, tC);
+    bt(13, tG2);
+    bt(5, tS);
+    bt(6, tX, gl.TEXTURE_2D_ARRAY);
+    bt(14, tI[0], gl.TEXTURE_2D_ARRAY);
+    bt(15, tI[1], gl.TEXTURE_2D_ARRAY);
+  }
+  const quad = (p, d, fn) => {
+    gl.useProgram(p.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, d ? d.f : null);
+    const w = d ? d.w : cv.width,
+      h = d ? d.h : cv.height;
+    gl.viewport(0, 0, w, h);
+    if (p.u('uRes')) gl.uniform2f(p.u('uRes'), w, h);
+    fn(p.u);
+    gl.bindVertexArray(VA0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+  let PRO = {};
+  // Per-pass GPU timing (dev): set window.__gpuprof = 1, read R.gpu for smoothed ms per pass.
+  const TQ = gl.getExtension('EXT_disjoint_timer_query_webgl2'),
+    gpuQ = [],
+    gpuT = {};
+  let gpuCur = null;
+  const gpuMark = (n) => {
+    if (!TQ || !window.__gpuprof) return;
+    if (gpuCur) {
+      gl.endQuery(TQ.TIME_ELAPSED_EXT);
+      gpuQ.push([n, gpuCur]);
+      gpuCur = null;
+    }
+    if (n !== 'end') {
+      gpuCur = gl.createQuery();
+      gl.beginQuery(TQ.TIME_ELAPSED_EXT, gpuCur);
+    }
+    while (gpuQ.length && gl.getQueryParameter(gpuQ[0][1], gl.QUERY_RESULT_AVAILABLE)) {
+      const [k, q] = gpuQ.shift();
+      if (!gl.getParameter(TQ.GPU_DISJOINT_EXT)) {
+        const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+        gpuT[k] = gpuT[k] == null ? ms : gpuT[k] * 0.9 + ms * 0.1;
+      }
+      gl.deleteQuery(q);
+    }
+  };
+  const mark = (n) => {
+    PRO[n] = Math.round((drawn - (PRO._ || 0)) / 1e3);
+    PRO._ = drawn;
+    gpuMark(n);
+  };
+  function render() {
+    fr++;
+    drawn = 0;
+    PRO = {};
+    C = camera(RW / RH);
+    for (const t of trees) t.gc = grow(t, S.T);
+    for (const t of far) t.gc = t.g;
+    {
+      const y = Math.floor(S.T);
+      if (y !== siteY) {
+        siteY = y;
+        site = rings0(y);
+        clearing();
+      }
+    }
+    if ((TEST && !window.__bench) || fr % 12 === 1) canopy();
+    gpuMark('start');
+    bindAll();
+    // shadow cascades are fixed in the world, not carried with the camera: the inner one covers the whole meadow,
+    // the outer one the wood's edge, so a shadow looks the same however near or far it is seen from
+    S0 = cascade(48, [0, 2, 0]);
+    S1n = cascade(92, [0, 3, 0]);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LEQUAL);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fSh);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1.6, 2);
+    const le = add(C.p, E.L, 1);
+    if (lum(E.LE) > 0.004) {
+      for (const k of S1n ? [0, 1] : [0]) {
+        gl.viewport(k * SZ, 0, SZ, SZ);
+        gl.scissor(k * SZ, 0, SZ, SZ);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        const m = k ? S1n : S0;
+        drawTrees(trees, m, le, -99, true, k ? 2.6 : 1.6, null, k ? S0 : null);
+        drawTrees(far, m, le, -99, true, k ? 5 : 3, null, k ? S0 : null);
+        drawSolid(m, le, -99, true);
+      }
+    }
+    mark('shadow');
+    if (S1n) S1 = S1n;
+    S1n = null;
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    const pond =
+      vis(C.VP, PC[0], WY, PC[1], 5.2) ||
+      BROOK.some((L) => {
+        for (let i = 20; i < L.length * 0.75; i += 22) {
+          const p = L[i];
+          if (Math.hypot(p[0] - C.p[0], p[1] - C.p[2]) < 46 && vis(C.VP, p[0], WY, p[1], 2.6)) return true;
+        }
+        return false;
+      });
+    if (pond) {
+      const R = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 2 * WY, 0, 1]),
+        VP = mm(C.VP, R),
+        eye = [C.p[0], 2 * WY - C.p[1], C.p[2]];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, tg.rf.f);
+      gl.viewport(0, 0, tg.rf.w, tg.rf.h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      drawSolid(VP, eye, WY + 0.005, false);
+      drawTrees(trees, VP, eye, WY, false, 2.4);
+      drawWood(VP, eye, WY, 1);
+      drawSky(1);
+      bt(7, tg.rf.t);
+      gl.generateMipmap(T2);
+    }
+    mark('reflect');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tg.ms);
+    gl.viewport(0, 0, RW, RH);
+    gl.colorMask(true, true, true, true);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.colorMask(true, true, true, false);
+    // opaque occluders first and the heavy ground shader after them, so ground hidden by grass and plants is
+    // rejected by the depth test instead of shaded
+    drawTrees(trees, C.VP, C.p, -99, false, 1);
+    mark('trees');
+    drawGrass();
+    mark('grass');
+    drawPlants();
+    mark('plants');
+    drawSolid(C.VP, C.p, -99, false);
+    mark('solid');
+    drawTrees(far, C.VP, C.p, -99, false, 1.4);
+    mark('edge');
+    drawWood(C.VP, C.p, -99);
+    gl.colorMask(true, true, true, true);
+    drawSky(0);
+    mark('wood');
+    if (pond) drawWater();
+    mark('sky+water');
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, tg.ms);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tg.col.f);
+    gl.blitFramebuffer(0, 0, RW, RH, 0, 0, RW, RH, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    gl.disable(gl.DEPTH_TEST);
+    const pu = (u) => {
+      const A = -(700 + 0.12) / (700 - 0.12),
+        B = (-2 * 700 * 0.12) / (700 - 0.12);
+      if (u('uPj')) gl.uniform4f(u('uPj'), C.fx, C.fy, A, B);
+      if (u('uJt')) gl.uniform2fv(u('uJt'), C.j);
+      for (const [n, v] of [
+        ['uCm', C.p],
+        ['uU', C.u],
+        ['uV', C.v],
+        ['uW', C.w],
+      ])
+        if (u(n)) gl.uniform3fv(u(n), v);
+      if (u('uFr')) gl.uniform1f(u('uFr'), fr);
+    };
+    const E0 = E.exp * ad;
+    bt(11, tg.dep);
+    bt(8, tg.col.t);
+    quad(PG.gi, tg.gi, pu);
+    mark('resolve+gi');
+    quad(PG.vol, tg.vol, (u) => {
+      pu(u);
+      gl.uniformMatrix4fv(u('uS0'), false, S0);
+      gl.uniformMatrix4fv(u('uS1'), false, S1);
+      gl.uniform3fv(u('uL'), E.L);
+      gl.uniform1f(u('uDen'), 0.0018 + 0.032 * W.fog + 0.006 * W.rain);
+      gl.uniform1f(u('uMist'), W.fog);
+      gl.uniform1f(u('uCov'), W.cov);
+      gl.uniform2f(u('uCO'), S.t * 0.0032, S.t * -0.0016);
+    });
+    mark('vol');
+    bt(9, tg.gi.t);
+    bt(10, tg.vol.t);
+    quad(PG.comp, tg.cmp, (u) => {
+      pu(u);
+      gl.uniform3fv(u('uLE'), E.LE);
+      gl.uniform1f(u('uGI'), S_gi);
+      gl.uniform1f(u('uFd'), 0.016 + 0.06 * W.fog);
+    });
+    const nh = 1 - hi;
+    bt(8, tg.cmp.t);
+    bt(9, tg.h[hi].t);
+    quad(PG.taa, tg.h[nh], (u) => {
+      pu(u);
+      gl.uniform1f(u('uExp'), E0);
+      gl.uniformMatrix4fv(u('uPV'), false, PVP || C.VN);
+      gl.uniform1f(u('uMixK'), hist ? Math.max(1 / (hist + 1), TEST && !window.__live && !window.__bench ? 0.04 : 0.12) : 1);
+    });
+    mark('comp+taa');
+    hi = nh;
+    hist++;
+    PVP = C.VN;
+    // exposure is set for the light, not metered from the frame: turning towards a dark trunk or the sky must not
+    // brighten or darken the scene. The meter only runs for test diagnostics.
+    bt(8, tg.h[hi].t);
+    // the readback splits the GPU queue, so the live loop only meters every 8th frame (exposure eases slowly anyway)
+    if (TEST && !window.__live && !window.__bench) {
+      quad(PG.meter, tg.mt, pu);
+      if (TEST && !window.__live) {
+        const d = new Float32Array(576);
+        gl.readPixels(0, 0, 16, 9, gl.RGBA, FLT, d);
+        meterT = meterOf(d);
+      } else {
+        const b = gl.createBuffer();
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b);
+        gl.bufferData(gl.PIXEL_PACK_BUFFER, 2304, gl.STREAM_READ);
+        gl.readPixels(0, 0, 16, 9, gl.RGBA, FLT, 0);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        pbo = { b, s: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
+        gl.flush();
+      }
+    } else if (pbo && gl.clientWaitSync(pbo.s, 0, 0) !== gl.TIMEOUT_EXPIRED) {
+      const d = new Float32Array(576);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo.b);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, d);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.deleteBuffer(pbo.b);
+      gl.deleteSync(pbo.s);
+      pbo = null;
+      meterT = meterOf(d);
+    }
+    mark('meter');
+    ad += (2.25 * (1 - 0.42 * W.cover) - ad) * (TEST && !window.__live ? 1 : 0.05); // snow brightens the scene: expose down
+    foc += (focT - foc) * (TEST && !window.__live ? 1 : 0.07);
+    // no autofocus depth of field: focus must not shift with whatever is in the middle of the frame. With no
+    // aperture the lens pass was an exact copy, so the TAA output is used directly, copied only when particles
+    // must be drawn over it (they must stay out of the TAA history)
+    let src = tg.h[hi];
+    if (partList().length) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, tg.h[hi].f);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tg.lens.f);
+      gl.blitFramebuffer(0, 0, RW, RH, 0, 0, RW, RH, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, tg.lens.f);
+      gl.viewport(0, 0, RW, RH);
+      bindAll();
+      bt(11, tg.dep);
+      drawParts();
+      gl.disable(gl.DEPTH_TEST);
+      src = tg.lens;
+    }
+    mark('particles');
+    const src0 = src;
+    tg.dn.forEach((d, i) => {
+      bt(8, src.t);
+      quad(PG.down, d, (u) => {
+        gl.uniform1f(u('uTh'), i ? 0 : E0);
+      });
+      src = d;
+    });
+    let hb = tg.dn[5];
+    for (let i = 4; i >= 0; i--) {
+      bt(8, hb.t);
+      bt(9, tg.dn[i].t);
+      quad(PG.up, tg.up[i], () => {});
+      hb = tg.up[i];
+    }
+    bt(8, src0.t);
+    bt(9, hb.t);
+    quad(PG.final, null, (u) => {
+      gl.uniform1f(u('uExp'), E0);
+      gl.uniform1f(u('uFr'), TEST ? 1 : fr);
+      gl.uniform1f(u('uSh2'), 1.8 + 2 * (1 - rs)); // light sharpening to offset TAA softness
+      // AgX over 10.5 stops instead of its stock 16.5: the stock range left the darkest 1% of a sunny frame at 0.21 and read as haze
+      gl.uniform3f(u('uAgx'), -8.5, 10.5, 1.6);
+      gl.uniform1f(u('uSat'), lerp(0.9, 0.76, E.night) * (1 - 0.12 * W.dark));
+      const w = ss(0.35, 0.05, E.sun[1]) * (1 - E.night);
+      gl.uniform3f(u('uTn'), 1 + 0.05 * w - 0.05 * E.night, 1, 1 - 0.06 * w + 0.14 * E.night);
+    });
+    mark('bloom+final');
+    gpuMark('end');
+  }
+  let S1n = null,
+    pbo = null,
+    meterT = 1;
+  function meterOf(d) {
+    let a = 0,
+      w = 0;
+    for (let y = 0; y < 9; y++)
+      for (let x = 0; x < 16; x++) {
+        const k = Math.exp(-(((x - 7.5) / 9) ** 2 + ((y - 3.6) / 5) ** 2));
+        a += k * d[(y * 16 + x) * 4];
+        w += k;
+      }
+    const g = Math.exp(a / w) * E.exp;
+    const z = [];
+    for (let i = 0; i < 144; i++) z.push(d[i * 4 + 1]);
+    z.sort((a, b) => a - b);
+    focT = clamp(z[60], 0.6, 60);
+    meterG = g;
+    return clamp(
+      Math.pow(lerp(lerp(0.27, 0.43, ss(0.02, 0.35, E.sun[1])), 0.095, E.night) / Math.max(g, 1e-4), 0.55),
+      0.6,
+      2.7,
+    );
+  }
+  let meterG = 0,
+    focT = 18,
+    foc = 18;
+
+  // ----- per-frame helpers for the main loop
+  let rsLo = 0.6,
+    rs0 = 0;
+  function size() {
+    const dp = Math.min(devicePixelRatio || 1, 2),
+      w = Math.max(64, (innerWidth * dp) | 0),
+      h = Math.max(64, (innerHeight * dp) | 0);
+    if (cv.width !== w || cv.height !== h) {
+      cv.width = w;
+      cv.height = h;
+      const px = w * h;
+      // desktop renders at native resolution, always: no render scaling at any size
+      rsLo = COARSE ? clamp(Math.sqrt(1.7e6 / px), 0.5, 1) : 1;
+      if (!rs0) {
+        rs0 = 1;
+        rs = COARSE ? clamp(Math.sqrt(3.2e6 / px), 0.5, 1) : 1;
+      }
+    }
+    const a = Math.max(48, (w * rs) | 0),
+      b = Math.max(48, (h * rs) | 0);
+    if (a !== RW || b !== RH) targets(a, b);
+  }
+  // trade resolution and density against frame time
+  function adapt(avg, nf) {
+    if (!COARSE) return;
+    if (nf % 40 === 0 && nf > 60) {
+      // Density (ql) is left alone while running so plants and leaves never pop in or out mid-scene.
+      // Only render resolution adapts; density drops (once per 10 s at most) only if resolution is already at its floor.
+      if (avg > 27) {
+        if (rs > rsLo * 0.75) rs = Math.max(rsLo * 0.75, rs - 0.08);
+        else if (avg > 40 && ql > 0.4 && nf % 600 === 0) ql = Math.max(0.4, ql - 0.15);
+      } else if (avg < 18.5 && nf % 240 === 0 && rs < 1) rs = Math.min(1, rs + 0.08);
+    }
+  }
+  // paint a band of the next sky panorama and cross-fade to it once complete
+  let dur = 0.3,
+    tSw = 0;
+  function skyStep(dt, avg) {
+    const n = flags.fast > 0 ? SH / 2 : avg > 45 ? SH / 12 : SH / 32;
+    if (skyBand(Math.ceil(n))) {
+      dur = Math.max(0.08, S.t - tSw);
+      tSw = S.t;
+      skM = flags.fast > 0 ? 1 : 0;
+      if (flags.fast > 0) flags.fast--;
+    }
+    skM = Math.min(1, skM + dt / dur);
+  }
+  const ripple = (x, z) => {
+    rings[ri] = [x, z, S.t, 1];
+    ri = (ri + 1) % 8;
+  };
+  return {
+    size,
+    adapt,
+    skyStep,
+    render,
+    skyAll,
+    bakeWood,
+    targets,
+    clearing,
+    ripple,
+    resetHistory() {
+      hist = 0;
+      fr = 0;
+    },
+    get C() {
+      return C;
+    },
+    get gi() {
+      return S_gi;
+    },
+    set gi(v) {
+      S_gi = v;
+    },
+    get rs() {
+      return rs;
+    },
+    set rs(v) {
+      rs = v;
+    },
+    get ad() {
+      return ad;
+    },
+    get ql() {
+      return ql;
+    },
+    get drawn() {
+      return drawn;
+    },
+    get prof() {
+      return PRO;
+    },
+    get gpu() {
+      return gpuT;
+    },
+    meter: () => [meterG, ad],
+  };
+}

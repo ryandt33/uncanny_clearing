@@ -1,0 +1,1 @@
+uniform sampler2D uA;uniform vec2 uRes;out vec4 o;void main(){float s=0.,f=1e3;vec2 fc=floor(gl_FragCoord.xy);for(int y=0;y<6;y++)for(int x=0;x<6;x++){vec2 u=(floor(gl_FragCoord.xy)+(vec2(x,y)+.5)/6.)/uRes;s+=log(clamp(lum(textureLod(uA,u,0.).rgb),1e-5,40.));}for(int i=0;i<9;i++)f=min(f,zl(textureLod(uDp,vec2(.5)+((fc+vec2(i%3,i/3)/3.)/uRes-.5)*.10,0.).r));o=vec4(s/36.,f,0,0);}
