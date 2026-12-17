@@ -1,4 +1,4 @@
-in vec3 vP,vN;in vec2 vU;in vec4 vC;flat in float vTy;uniform sampler2DArray uLfT;uniform vec3 uCg,uCa,uCb;uniform vec4 uLf;layout(location=0)out vec4 o;
+in vec3 vP,vN;in vec2 vU;in vec4 vC;flat in float vTy;in float vLy;uniform sampler2DArray uLfT;uniform vec3 uCg,uCa,uCb;uniform vec4 uLf;layout(location=0)out vec4 o;
 #ifdef BAKE
 layout(location=1)out vec4 o1;uniform vec3 uBr,uBf;
 #endif
@@ -44,6 +44,7 @@ if(vP.y<uClip)discard;
  if(nd)n=normalize(n+cross(normalize(dFdx(vP)*dFdy(uv).y-dFdy(vP)*dFdx(uv).y+1e-9),n)*vU.y*-.5);
  float au=smoothstep(vC.x*.55,vC.x*.55+.45,uLf.w+(t.r-.5)*.35);vec3 g=uCg*(.86+.14*vC.x+.24*t.r)*vec3(1.+.08*(vC.z-.5),1.,1.-.14*(vC.z-.5))/*per-leaf shift, small: leaves of one tree differ by ~10% (docs/design/materials/leaves)*/;vec3 ac=mix(uCa,uCb,clamp(vC.z+(t.r-.5)*.5,0.,1.))*(.62+.45*vC.x+.35*t.r);
  if(uPap>.5)au=step(.5,au);/* cut paper: a leaf is green or turned, never the muddy olive between */vec3 alb=mix(g,ac,au);vec3 tr=mix(g*vec3(1.,1.,.7),ac*vec3(1.,.9,.7),au)*mix(.95,.4,t.b);float ro=.5,f0=.04;/* transmittance ~ reflectance in green; cuticle n~1.5 */
+ if(vLy>0.){alb=mix(alb,mix(vec3(.15,.095,.05),vec3(.07,.05,.032),smoothstep(.5,1.,vLy))*(.8+.4*t.r),smoothstep(0.,.5,vLy));tr*=1.-.8*vLy;}/* a fallen leaf browns and darkens with the ledger's litter under it */
  if(fl){alb=mix(vec3(.62,.30,.36),mix(vec3(.80,.60,.64),vec3(.84,.78,.78),vC.x),t.r);tr=alb*.5*(1.-.6*t.b);ro=.7;}
  else if(nd){vec3 tip=mix(vec3(1),vec3(1.5,1.45,1.05),smoothstep(.55,1.,vU.x)*smoothstep(.3,.9,uSeason*5.)*step(uSeason,.45)*.7);alb=t.r<.02&&t.g>.8?vec3(.11,.07,.042):g*tip*(.80+1.0*t.g);tr=alb*.40;ro=.55;}
  float sn=uSnow*smoothstep(.30,.70,n.y+vC.x*.25+(t.g-.5)*.3)*(nd?.92:.5);alb=mix(alb,SNW,sn);tr*=1.-sn;ro=mix(ro,.85,sn);

@@ -11,6 +11,7 @@ import { svDensity, svAt, SV } from './skyvis';
 import { FLOW } from '../world/flow';
 import { PEB, PEB_D } from '../world/pebbles';
 import { FS } from '../world/terrain';
+import { createField } from './field';
 
 // Owns every GPU resource that changes with the frame: ground and canopy maps, render targets,
 // the shadow cascades, the sky painter, the draw passes and the post chain. One render() per frame.
@@ -394,7 +395,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     f('uPx', pX);
     f('uIr', STc.ir > 0.5 && !DB('noStyle') ? 1 : 0); // infrared film (scene.glsl irOf)
     alienParams().forEach((v, i) => { const l = u(i < 6 ? 'uAl' + 'ABCDEF'[i] : 'uXe'); if (l) gl.uniform4fv(l, v); }); // alien world (sim/alien.js)
-    if (u('uWd')) gl.uniform2f(u('uWd'), 0.86, -0.51);
+    if (u('uWd')) gl.uniform2f(u('uWd'), ...(W.wd || [0.86, -0.51]));
     if (u('uCO')) gl.uniform2f(u('uCO'), S.t * 0.0032, S.t * -0.0016);
     f('uSkM', skM);
     f('uSVon', DB('noSV') ? 0 : 1);
@@ -402,7 +403,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     if (u('uSVc')) gl.uniform3fv(u('uSVc'), svC);
     f('uSnow', W.cover);
     f('uWet', W.wet);
-    f('uFog', 0.0008 + 0.006 * W.rain + 0.009 * W.snow + 0.02 * W.fog * W.fog + 0.0004 * W.cov);
+    f('uFog', 0.0008 + 0.006 * W.rain + 0.004 * W.snow + 0.018 * Math.pow(W.snow, 1.6) + 0.02 * W.fog * W.fog + 0.0004 * W.cov); // heavy snow closes the view to ~150 m
     f('uT', S.t);
     f('uWind', W.wind);
     f('uCov', W.cov);
@@ -554,8 +555,11 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       if (u('uDbg')) gl.uniform1f(u('uDbg'), DB('vsLeaf') ? 1 : 0);
       for (const [t, g, q, d, h] of vs) {
         const m = t.mesh,
-          ls = leafState(t.k, t, s);
-        if (ls.amt < 0.01 && ls.bl < 0.01) continue;
+          ls = leafState(t.k, t, s),
+          // autumn leaves fall from the crown to the ground themselves (leaf.vs): near broadleaves keep drawing their
+          // leaves through the winter while they lie, until snow covers the meadow or the spring
+          jr = !q.ever && !bk && s > 0.55 && s < 0.99 && d < 40 && (W.depth || 0) < 0.06;
+        if (ls.amt < 0.01 && ls.bl < 0.01 && !jr) continue;
         const a = lb(m.tbs, g - q.life),
           b = lb(m.tbs, g);
         if (b <= a) continue;
@@ -580,7 +584,12 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         const pS = STc.obj > 0.5 && !DB('noStyle') ? 2 : 1; // cut paper: bigger leaves, each a readable piece
         gl.uniform4f(u('uLf'), q.L * pS, q.W * pS, (ls.amt * (q.ever ? 1 : lerp(0.07, 1, ss(0.1, 0.75, g)))) / (pS > 1 ? pS * pS * 10 : 1), ls.aut); // fewer than they are bigger: an open crown of distinct pieces
         gl.uniform4f(u('uSp'), nL, q.twig / lk, pS, q.ty);
-        gl.uniform2f(u('uBl'), ls.bl, 0);
+        gl.uniform2f(u('uBl'), ls.bl, ((q.ever ? 1 : lerp(0.07, 1, ss(0.1, 0.75, g))) * 1.15) / (pS > 1 ? pS * pS * 10 : 1)); // y: keep at full leaf
+        if (u('uFal')) {
+          // seconds into the autumn drop, and its length: leaf.vs finds when each leaf let go from the drop's own curve, so
+          // a leaf's time in the air only ever grows (a rate-based clock ran backwards whenever the drop slowed)
+          gl.uniform4f(u('uFal'), (s - (ls.d0 ?? 1)) * S.yr, jr ? 1 : 0, 1 - ss(0.93, 0.99, s), 0.11 * S.yr);
+        }
         gl.uniform1f(u('uLife'), q.life);
         gl.uniform1f(u('uH'), q.H);
         gl.uniform1f(u('uDrp'), q.drp);
@@ -676,8 +685,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       ss(0.12, 0.3, s) * (1 - ss(0.56, 0.68, s)),
     );
     if (!sh) {
-      gl.uniform1f(u('uLit'), Math.max(ss(0.56, 0.68, s), 1 - ss(0.05, 0.22, s)));
-      gl.uniform3fv(u('uLc'), mix3([0.2, 0.108, 0.042], [0.105, 0.072, 0.045], s > 0.5 ? ss(0.72, 0.9, s) : 1));
+      gl.uniform3fv(u('uLc'), [0.2, 0.108, 0.042]); // freshly fallen leaves; the ledger browns and darkens them
     }
     gl.bindVertexArray(vSolid);
     if (sh) gl.drawElements(gl.TRIANGLES, nSolid - solid.nt, gl.UNSIGNED_INT, solid.nt * 4);
@@ -738,8 +746,10 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       // instances needed by the chunk's nearest blade; each blade then thins itself by its own distance (grass.vs)
       const dd = Math.max(d - 3.8, 0),
         mul = ql * den * (forestD(x, z) > 6 ? 0.35 : 1) * (STc.obj > 0.5 && !DB('noStyle') ? 0.035 : 1), // cut paper: fewer, wider blades
-        n = clamp(3800 * Math.pow(7 / Math.max(dd, 7), 1.05), 380, 3800) * mul,
-        m = dd < 16 ? gA : dd < 34 ? gB : gC;
+        n0 = clamp(3800 * Math.pow(7 / Math.max(dd, 7), 1.05), 380, 3800) * mul,
+        m = dd < 16 ? gA : dd < 34 ? gB : gC,
+        // a chunk under 10 cm of snow everywhere: only the stiff stems stand, the first ~12% of the ids (grass.vs)
+        n = fld.chunkMin(i, j) > 0.11 ? n0 * 0.12 : n0;
       if (m !== cur) {
         gl.bindVertexArray(m.v);
         cur = m;
@@ -1136,17 +1146,25 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     const s = E.season,
       L = [];
     if (W.rain > 0.03) L.push([0, [22, 14, 22], 2600 * W.rain]);
-    if (W.snow > 0.03) L.push([1, [20, 12, 20], 9500 * W.snow]);
-    const fall = ss(0.55, 0.6, s) * (1 - ss(0.72, 0.78, s)),
-      pet = ss(0.13, 0.155, s) * (1 - ss(0.19, 0.22, s));
-    if (fall > 0.02) L.push([2, [26, 10, 26], 500 * fall, [0.42, 0.2, 0.04]]);
-    else if (pet > 0.02) L.push([2, [26, 8, 26], 380 * pet, [0.85, 0.66, 0.7]]);
+    // snow in two depths: the near flakes you see fall, and a deep box of distant ones that thickens the air
+    if (W.snow > 0.03) L.push([1, [20, 12, 20], 16000 * W.snow], [1, [64, 22, 64], 30000 * Math.pow(W.snow, 1.3), null, 1]);
+    // falling leaves as many as the crowns are shedding (canopy() sums it; gales strip them in bursts)
+    // autumn leaves are no particles: each falls from its own twig to its own spot (leaf.vs). Spring petals are.
+    const pet = ss(0.13, 0.155, s) * (1 - ss(0.19, 0.22, s));
+    if (pet > 0.02) L.push([2, [26, 8, 26], 380 * pet, [0.85, 0.66, 0.7]]);
     const ff =
       (1 - E.night) *
       (ss(0.17, 0.21, s) * (1 - ss(0.27, 0.31, s)) + 0.7 * ss(0.36, 0.4, s) * (1 - ss(0.47, 0.52, s))) *
       (1 - W.rain) *
       (1 - W.fog);
     if (ff > 0.05) L.push([3, [26, 6, 26], 240 * ff]);
+    // the drift wind's ground sheet: snow streaming off the drifts, or the fallen leaves skittering in a gale
+    // (part.vs gates each by the ledger under it); and snow knocked off the loaded crowns
+    const dr = W.drift || 0;
+    if (dr > 0.05 && W.cover > 0.05) L.push([4, [30, 4, 30], 9000 * dr, null, dr]);
+    else if (dr > 0.05 && s > 0.55 && s < 0.95) L.push([5, [26, 4, 26], 1400 * dr, [0.3, 0.16, 0.06], dr]);
+    const ul = W.cover * ss(0.45, 1.1, W.wind) * (1 - ss(0.1, 0.4, W.snow));
+    if (ul > 0.03) L.push([6, [26, 12, 26], 260 * ul]);
     return L;
   }
   function drawParts() {
@@ -1154,7 +1172,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     if (!L.length) return;
     gl.enable(gl.BLEND);
     gl.depthMask(false);
-    for (const [ty, b, n, c] of L) {
+    for (const [ty, b, n, c, dr] of L) {
       const p = com('part', C.VP, C.p, -99),
         u = p.u;
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
@@ -1163,6 +1181,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.uniform3fv(u('uRt'), C.u);
       gl.uniform3fv(u('uUp'), C.v);
       if (u('uLc')) gl.uniform3fv(u('uLc'), c || [1, 1, 1]);
+      if (u('uDr')) gl.uniform1f(u('uDr'), dr || 0);
       gl.bindVertexArray(vQ);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.ceil(n));
     }
@@ -1283,6 +1302,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.bindVertexArray(VA0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
+  const fld = createField(gl, { h, PG, quad });
   const STc = Object.fromEntries(Object.keys(ST).map((k) => [k, 0])); // style controls as drawn (eased toward ST)
   let pX = 1; // last frame's exposure, for the cut-paper pieces
   let stK = -1; // stop-motion: the current step
@@ -1348,6 +1368,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     if (!DB('noSV')) skyVol();
     gpuMark('start');
     bindAll();
+    fld.update(S.T);
     // shadow cascades are fixed in the world, not carried with the camera: the inner one covers the whole meadow,
     // the outer one the wood's edge, so a shadow looks the same however near or far it is seen from
     S0 = cascade(48, [0, 2, 0]);

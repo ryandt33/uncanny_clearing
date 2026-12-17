@@ -13,7 +13,7 @@ void main(){vec3 n=normalize(vN),v=normalize(uCam-vP);float r=fract(vK*7.31),r2=
  // wet: under water, and in a band above it that soaks up from the line (wider after rain)
  float hw=vP.y-WY,wet=max(hw<0.?1.:1.-smoothstep(.015,.07+.12*uWet,hw),uWet*.8);alb*=mix(1.,.58,wet);alb=mix(alb,pow(alb,vec3(1.15)),wet);
  float ro=mix(.62,.14,wet),ao=mix(.45,1.,smoothstep(-.55,.35,vL.y)); /* contact: the underside and the embedded rim are shaded */
- float sn=uSnow*smoothstep(.25,.7,n.y)*step(0.,hw);alb=mix(alb,SNW,sn);ro=mix(ro,.85,sn);
+ float sn=smoothstep(.0,.04,fld(vP.xz).r)*smoothstep(.25,.7,n.y)*step(0.,hw);/* a cap where the ledger has snow on the ground around it */alb=mix(alb,SNW,sn);ro=mix(ro,.85,sn);
  float sh=shadow(vP,n,gl_FragCoord.xy)*cloudSh(vP.xz);float nl=max(dot(n,uL),0.);
  vec3 c=alb*(uLE*nl*sh/PI+ambP(vP,n)*ao)+uLE*sh*ggx(n,v,uL,ro,mix(.035,.02,wet))*(.4+.6*wet)+envSP(vP,n,v,ro,mix(.035,.02,wet))*ao*mix(.25,1.,wet);
  o=vec4(fogq(c,alb,sh,vP,vK),1);}

@@ -4,6 +4,7 @@ This is the design knowledge base for how the meadow is lit, how its materials b
 
 - Source notes and citations: [../look-research.md](../look-research.md)
 - Material chapters: [materials/](materials/)
+- Research spikes: [research/leaves-and-snow.md](research/leaves-and-snow.md) (falling, drifting, piling and decaying leaves and snow, and how that motion can make the frame cheaper)
 
 ---
 

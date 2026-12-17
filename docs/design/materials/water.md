@@ -42,7 +42,7 @@ Part of the [look design](../README.md). Shaders: `water.vs.glsl` and `water.fs.
 | Parameter | Value |
 |---|---|
 | `f0` | 0.02 |
-| absorption Kd (m⁻¹, R/G/B) | humic pond: 1.5 / 2.2 / 5 (default); clear brook: 0.35 / 0.08 / 0.06 (pure-water-like); clay-turbid: 1 / 1 / 1.3 with high scattering |
+| absorption Kd (m⁻¹, R/G/B) | pond (2026-12-18, user's choice): lightly algal green, a muted Suzhou-canal jade, 1.7 / 1.15 / 1.4 with in-scatter (.02,.033,.027); formerly humic 1.5 / 2.2 / 5; clear brook: 0.35 / 0.08 / 0.06 (pure-water-like); clay-turbid: 1 / 1 / 1.3 with high scattering |
 | scattering | single-albedo in-scatter colour: olive-brown for humic, from Kd and a scattering ratio |
 | roughness | 0.01–0.02 calm; 0.08–0.15 under a gust patch; driven by the gust field |
 | ripple slope | calm micro-ripple at about 10% plus the gust field |
@@ -64,7 +64,7 @@ The structure is good: Fresnel (f0 0.02), refraction to the bed (4-step depth it
 | lily pads (separate) | glow pale; need the [leaf](leaves.md) model with a waxy cuticle (rough 0.15, strong sky specular), dark green albedo, edge curl, contact shadow on the water |
 
 ## 7. Mechanism
-1. **Water type** parameters (Kd, scattering) per water body. The pond defaults to humic.
+1. **Water type** parameters (Kd, scattering) per water body. The pond is now lightly algal green-teal (the user preferred it to humic tea-brown).
 2. **Gust field:** a 2D world-space field drifting with `uWd`. It drives ripple slope and roughness, never colour, and decays by surface tension (about 4 s) after a gust.
 3. **Reflection sharpness:** blend the full-resolution reflection (or SSR on the main depth buffer) with the blurred `uRf` by local roughness.
 4. **Shared air and sky:** body in-scatter lit by the shared sky irradiance × sky visibility (banks shade the pond edges).

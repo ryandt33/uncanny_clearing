@@ -1,4 +1,4 @@
-in vec3 vP,vN;in vec2 vUv;flat in float vM;in float vK;layout(location=0)out vec4 o;uniform float uLit;uniform vec3 uLc;uniform sampler2D uPd;
+in vec3 vP,vN;in vec2 vUv;flat in float vM;in float vK;layout(location=0)out vec4 o;uniform vec3 uLc;uniform sampler2D uPd;
 #ifndef SHADOW
 vec4 txn(vec2 u,float L,float k){float f=fract(k),i=floor(k);vec2 a=sin(vec2(3.,7.)*i)*3.,b=sin(vec2(3.,7.)*(i+1.))*3.,dx=dFdx(u)*.7,dy=dFdy(u)*.7;return mix(textureGrad(uNm,vec3(u+a,L),dx,dy),textureGrad(uNm,vec3(u+b,L),dx,dy),smoothstep(.3,.7,f));}
 // breaks up texture repetition: two shifted copies chosen by a slow noise
@@ -14,8 +14,8 @@ if(vP.y<uClip)discard;
  vec3 n=normalize(vN),alb;float ro=0.,ao=1.,snK=1.,bk=0.,cr=1.;float dc=length(vP-uCam);vec3 v=(uCam-vP)/dc;vec4 can=textureLod(uCan,vP.xz/160.+.5,0.);
  float gw=0.;
  float sD=0.,snG=0.,pud=0.,rgh=.9,cavi=1.,pS=1.;
- if(vM<.5){float inb=step(max(abs(vP.x),abs(vP.z)),79.);vec4 H=hmap(vP.xz);float far=.45;/* fixed: the ground reads the same near and far */float curv=1.;
-  if(inb>.5){const float e=.17;vec4 hx=hmap(vP.xz+vec2(e,0)),hz=hmap(vP.xz+vec2(0,e)),lx=hmap(vP.xz-vec2(e,0)),lz=hmap(vP.xz-vec2(0,e));float k=pow(uSnow,1.15)*(1.-.5*can.r);n=normalize(vec3((lx.r-hx.r)+k*(lx.g-hx.g),2.*e,(lz.r-hz.r)+k*(lz.g-hz.g)));vec4 wx=hmap(vP.xz+vec2(.75,0)),vx=hmap(vP.xz-vec2(.75,0)),wz=hmap(vP.xz+vec2(0,.75)),vz=hmap(vP.xz-vec2(0,.75));float cv=(hx.r+lx.r+hz.r+lz.r)*.25-H.r,cw=(wx.r+vx.r+wz.r+vz.r+k*(wx.g+vx.g+wz.g+vz.g))*.25-H.r-k*H.g;curv=clamp(1.-cv*9.-cw*2.6,.5,1.18);sD=snowD(vP.xz,H,can.r);}
+ if(vM<.5){float inb=step(max(abs(vP.x),abs(vP.z)),79.);vec4 H=hmap(vP.xz),FL=inb>.5?fld(vP.xz):vec4(0);float far=.45;/* fixed: the ground reads the same near and far */float curv=1.;
+  if(inb>.5){const float e=.17;vec4 hx=hmap(vP.xz+vec2(e,0)),hz=hmap(vP.xz+vec2(0,e)),lx=hmap(vP.xz-vec2(e,0)),lz=hmap(vP.xz-vec2(0,e));/* snow on the ice: its surface starts from the ice level, so the bed's slope under it does not show */if(FL.r>.03){float iy=WY;hx.r=max(hx.r,iy);hz.r=max(hz.r,iy);lx.r=max(lx.r,iy);lz.r=max(lz.r,iy);H.r=max(H.r,iy);}/* the snow's own surface from the ledger (gl/field.js) */float shx=fld(vP.xz+vec2(e,0)).r,shz=fld(vP.xz+vec2(0,e)).r,slx=fld(vP.xz-vec2(e,0)).r,slz=fld(vP.xz-vec2(0,e)).r;n=normalize(vec3((lx.r-hx.r)+(slx-shx),2.*e,(lz.r-hz.r)+(slz-shz)));vec4 wx=hmap(vP.xz+vec2(.75,0)),vx=hmap(vP.xz-vec2(.75,0)),wz=hmap(vP.xz+vec2(0,.75)),vz=hmap(vP.xz-vec2(0,.75));float cv=(hx.r+lx.r+hz.r+lz.r)*.25-H.r,cw=(wx.r+vx.r+wz.r+vz.r+fld(vP.xz+vec2(.75,0)).r+fld(vP.xz-vec2(.75,0)).r+fld(vP.xz+vec2(0,.75)).r+fld(vP.xz-vec2(0,.75)).r)*.25-H.r-FL.r;curv=clamp(1.-cv*9.-cw*2.6,.5,1.18);sD=FL.r;}
   vec4 m=textureLod(uM,vP.xz/160.+.5,0.),g2=textureLod(uG2,vP.xz/160.+.5,0.);if(inb<.5){m=vec4(.12,.0,0,.3);g2=vec4(.6,.3,.6,.5);}float fo=smoothstep(33.,40.,length(vP.xz));
   float k4=tk(vP.xz*.55),k7=tk(vP.xz*.95);vec4 a=txg(vP.xz*.55,4.,k4),b=txg(vP.xz*.085+.3,5.,tk(vP.xz*.085+.3)),b2=texture(uTx,vec3(vP.zx*.013,5.));float bare=m.a,lush=g2.r,dry=g2.g,sh=m.x,tl=m.y;
   vec3 soil=a.rgb*mix(vec3(1.,.95,.85),vec3(1.35,1.2,.98),dry*(1.-uWet));soil*=mix(1.,.62,lush);
@@ -28,12 +28,12 @@ if(vP.y<uClip)discard;
   float y=H.r-WY;float wt=smoothstep(.15,.0,y)*inb;alb=mix(alb,vec3(.15,.12,.085)*(.5+.8*a.a),wt);
   float pk=max(textureLod(uPd,vP.xz/160.+.5,0.).r*smoothstep(30.,55.,dc)*smoothstep(.2,.5,b.a+.15*smoothstep(0.,-.4,y)),/* shore stones: real pebbles (pebble.fs) near, this texture only far, over the same cover map */bare*smoothstep(.52,.72,g2.a)*.75)*inb;vec3 pbN=vec3(0);if(pk>.01){vec4 g=txg(vP.xz*.62,6.,tk(vP.xz*.62));vec2 q=vec2(.003,0);float g0=texture(uTx,vec3(vP.xz*.62,6.)).a;pbN=vec3(texture(uTx,vec3((vP.xz+q.xy)*.62,6.)).a-g0,0,texture(uTx,vec3((vP.xz+q.yx)*.62,6.)).a-g0)*5.;alb=mix(alb,g.rgb*mix(1.,.55,smoothstep(.07,.0,y)),pk);}
   if(y<0.)alb=mix(alb,vec3(.10,.105,.055),.35*smoothstep(0.,-.8,y)+.15);
-  float lt=can.g*uLit*smoothstep(.30,.62,a.a*.55+b.a*.6);alb=mix(alb,uLc*(.5+.9*a.a),lt*.85*step(0.,y));
+  /* leaf litter from the ledger: how much lies (layers) and how fresh; bright fallen leaves brown, then darken and rot */float lt=(1.-exp(-1.7*FL.b))*smoothstep(.30,.62,a.a*.55+b.a*.6+.35*min(FL.b,1.)-.1);vec3 lc=mix(vec3(.07,.05,.032),mix(vec3(.15,.095,.05),uLc,smoothstep(.45,.9,FL.a)),smoothstep(.08,.4,FL.a));alb=mix(alb,lc*(.5+.9*a.a),lt*.88*step(0.,y));
   vec2 e=vec2(.012,0);n=normalize(n);
   // snow lies only as deep as the drift map says, so crests, banks and grass break through
-  float rough=.010+.030*a.a*(1.-.5*uSnow)+.022*g2.a*(1.-uSnow)+.02*sh*(1.-far)*(1.-uSnow);snG=y<.0?0.:smoothstep(rough*.55,rough*1.25+.012,sD);if(inb<.5)snG=smoothstep(.03,.38,uSnow-(b.a-.5)*.5)*smoothstep(.0,.12,uSnow);
-  alb=mix(alb,vec3(.62,.66,.72),(1.-snG)*uSnow*smoothstep(.35,.75,a.a*.6+b.a*.5)*.55*step(0.,y));
-  float poke=sh*(1.-smoothstep(.05,.24,sD))*far;snG*=1.-.42*poke*(.4+.9*b.a);
+  float rough=.010+.030*a.a*(1.-.5*uSnow)+.022*g2.a*(1.-uSnow)+.02*sh*(1.-far)*(1.-uSnow);snG=y<.0&&sD<.03?0.:max(smoothstep(.0,.012+rough*.35,sD-(b.a-.5)*min(sD,.02)-(a.a-.5)*min(sD,.012)),smoothstep(.018,.03,sD));/* wherever the surface has started to rise (snowLift, past 3 cm) it is wholly snow *//* white from the first millimetres, patchy over the relief until ~3 cm fill it (snowLift) */if(inb<.5)snG=smoothstep(.03,.38,uSnow-(b.a-.5)*.5)*smoothstep(.0,.12,uSnow);
+  alb=mix(alb,vec3(.62,.66,.72),(1.-snG)*smoothstep(.0,.01,sD)*smoothstep(.35,.75,a.a*.6+b.a*.5)*.55*step(0.,y));
+  float poke=sh*(1.-smoothstep(.01,.03,sD))*far;snG*=1.-.42*poke*(.4+.9*b.a);
   vec4 N4=txn(vP.xz*.55,4.,k4),N7=txn(vP.xz*.95,7.,k7);vec2 gn=mix(N4.xy,N7.xy,clamp(sh*.8,0.,1.))*2.-1.;cavi=mix(N4.a,N7.a,sh*.7);rgh=.95;
   if(pk>0.){vec4 N6=txn(vP.xz*.62,6.,tk(vP.xz*.62));gn=mix(gn,(N6.xy*2.-1.)*1.5,pk);cavi=mix(cavi,N6.a,pk);rgh=mix(.95,N6.b,pk);}/* pebbles only where there are any */vec3 dn=-vec3(gn.x,0,gn.y)*1.6;if(snG>0.){float ax=texture(uTx,vec3(vP.xz*.55,4.)).a,hx=texture(uTx,vec3((vP.xz+e.xy)*.55,4.)).a-ax,hz=texture(uTx,vec3((vP.xz+e.yx)*.55,4.)).a-ax;vec2 w=vec2(dot(vP.xz,vec2(.86,-.51)),dot(vP.xz,vec2(.51,.86)));float q=b.a*3.+w.y*.6;float nr=1.;float rp=cos(w.x*13.+sin(w.y*2.1+q)*1.6+q*4.)*smoothstep(.35,.65,b.a)*.05*nr;dn=mix(dn,vec3(.86,0,-.51)*rp+vec3(hx,0,hz)*.22*nr,snG);}
   n=normalize(n-dn*(1.-.8*wt));/* wet mud at the water's edge is smooth: its relief is filled and glazed */ao*=curv*mix(1.,clamp(.30+cavi,0.,1.),(1.-snG)*(1.-.5*far));rgh=mix(rgh,.45,wt);rgh=mix(rgh,.82,snG);ro=wt*.5;gw=far*(1.-snG);
@@ -67,7 +67,7 @@ if(vP.y<uClip)discard;
  /* wet darkening by porosity (docs/design/materials/ground): soil and litter drink water (-45%), wood less, rock little, a lily pad not at all */
  float por=vM<.5?1.:vM<1.5?.35:vM<2.5?.9:vM<3.5?0.:.9;alb*=1.-.45*por*uWet;
  float bs=texture(uTx,vec3(vP.xz*.31+vP.y*.2,5.)).a;
- float sn=vM<.5?snG:vP.y<WY+.02?0.:smoothstep(.0,.3,n.y-mix(1.15,.42,pow(uSnow+1e-4,.6))+(bs-.5)*.5)*(vM>1.5&&vM<2.5?.35:vM>3.5?smoothstep(.55,.9,n.y):1.)*step(.01,uSnow);vec3 sc=mix(SNW*.89,SNW,smoothstep(.0,.25,sD+.1*bs));alb=mix(alb,sc,sn);ao=mix(ao,1.,sn);
+ float sn=vM<.5?snG:vP.y<WY+.02?0.:smoothstep(.0,.04,fld(vP.xz).r)/* logs and rocks: capped where the ledger has snow around them */*smoothstep(.0,.3,n.y-mix(1.15,.42,pow(uSnow+1e-4,.6))+(bs-.5)*.5)*(vM>1.5&&vM<2.5?.35:vM>3.5?smoothstep(.55,.9,n.y):1.)*step(.01,uSnow);vec3 sc=mix(SNW*.89,SNW,smoothstep(.0,.25,sD+.1*bs));alb=mix(alb,sc,sn);ao=mix(ao,1.,sn);
  if(uSVon<.5)ao*=1.-.38*can.r; // the sky volume (ambP) covers this
  float nl=bk>.5?onD(n,v,uL,.55*(1.-.6*uWet))*mix(1.,cr,.6):max(dot(n,uL),0.);float sh=shadow(vP,vec3(0,1,0)*.5+n*.5,gl_FragCoord.xy)*cloudSh(vP.xz)*pS;if(gw>.0)nl=mix(nl,mix(nl,.55*max(uL.y+.25,0.),.35),gw);
  if(vM<.5&&vP.y<WY){float dp=WY-vP.y;vec2 q=vP.xz*.8;float c1=texture(uTx,vec3(q+uT*.011,5.)).a,c2=texture(uTx,vec3(q.yx*1.13-uT*.013,5.)).a;float k=pow(clamp(1.-abs(c1-c2)*7.,0.,1.),3.);sh*=.9+.5*k*smoothstep(0.,.2,dp)*exp(-dp*4.);}/* soft caustics in the shallows only: murky water blurs them out */

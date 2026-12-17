@@ -9,7 +9,10 @@ void main(){uint s=hs(uint(gl_InstanceID)+hs(uint(uCh.x+4096)+hs(uint(uCh.y+4096
  float db=max(length(x-uCam.xz)-1.,0.),nb=clamp(uN.w*pow(7./max(db,7.),1.05),380.,uN.w)*uN.z,wm=min(pow(uN.w*uN.z/nb,.8),6.);
  for(int i=0;i<int(b);i++){r5=RN;r6=RN;}float ang=r5*6.283;x+=vec2(cos(ang),sin(ang))*(.012+.045*r6)*step(.5,b)*min(wm,3.);
  vec4 hh=hmap(x);float ht=hh.r;float H=(tall?(.46+.50*r6)*(.75+.5*g2.b):(.11+.24*r6)*(.6+.7*m.x)*(.75+.6*smoothstep(.2,.8,g2.r+g2.a*.4)))*uGs.x*(1.-.25*can)*(.82+.45*g2.r);if(tus>0.&&!tall)H=(.26+.40*r6)*tus*uGs.x*(1.-.2*can);float sz=clamp((nb-float(gl_InstanceID))/(nb*.3),0.,1.);H*=ok*(.35+.65*sz);
- float sD=snowD(x,hh,can);
+ vec4 FL=fld(x);float sD=FL.r*step(max(abs(x.x),abs(x.y)),79.4);
+ /* the ledger presses the meadow down: past ~10 cm of snow only stiff tall stems stand through it (gl/field.js thins
+    those chunks to the stems alone), and a mat of fallen leaves smothers the short blades under the crowns */
+ bool stiff=tall&&float(gl_InstanceID)<.12*nb;if(sD>.1&&!stiff)H=0.;if(!tall&&H<.06+.07*FL.b)H=0.;if(!stiff&&fract(r6*7.31)<.85*smoothstep(.5,2.5,FL.b))H=0.;/* a thick fall of leaves flattens and smothers the sward under the crowns */
  if(H<.012||H*.92<sD||ht<WY+.03||dot(x,x)>2300.){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vK=vec3(0);return;}
  float t=aG.z,w=(tall?.0026:.0034)*(1.+.5*r6)*wm*sz*(1.+5.*uPap)*(1.+(uAlF.z-1.)*uAlA.x*r4)/* alien: ribbon blades; cut paper: fewer, wider blades, each a strip of paper */;float a2=ang+1.57+(r6-.5);vec2 bd=vec2(cos(ang),sin(ang)),sd=vec2(cos(a2),sin(a2));
  float bn=(.2+.8*r5)*(tall?.5:tus>0.?1.15:.85)*uGs.z;

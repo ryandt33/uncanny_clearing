@@ -35,6 +35,12 @@ import plantVs from './plant.vs.glsl?raw';
 import post from './post.glsl?raw';
 import pyrFs from './pyr.fs.glsl?raw';
 import shmmFs from './shmm.fs.glsl?raw';
+import fldFs from './fld.fs.glsl?raw';
+import flddFs from './fldd.fs.glsl?raw';
+import fldqFs from './fldq.fs.glsl?raw';
+import fldwFs from './fldw.fs.glsl?raw';
+import fldrFs from './fldr.fs.glsl?raw';
+import fldlFs from './fldl.fs.glsl?raw';
 import svolFs from './svol.fs.glsl?raw';
 import raysFs from './rays.fs.glsl?raw';
 import scene from './scene.glsl?raw';
@@ -89,6 +95,12 @@ export const SHADERS = {
   post: post,
   'pyr.fs': pyrFs,
   'shmm.fs': shmmFs,
+  'fld.fs': fldFs,
+  'fldd.fs': flddFs,
+  'fldq.fs': fldqFs,
+  'fldw.fs': fldwFs,
+  'fldr.fs': fldrFs,
+  'fldl.fs': fldlFs,
   'svol.fs': svolFs,
   'rays.fs': raysFs,
   scene: scene,

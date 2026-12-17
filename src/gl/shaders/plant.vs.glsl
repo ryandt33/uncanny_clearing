@@ -20,4 +20,4 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vK=ve
    vec3 dir=normalize(sd*sg+T*.42+N*.12);vec3 X=normalize(cross(N,dir));float hw=Lp*.16*pow(max(1.-u,0.),.6)*min(1.,.5+u*3.);
    p=B+dir*u*Lp+N*(.05*u-.2*u*u)*Lp+X*w*hw;vN=normalize(N+X*w*.3*sg-dir*u*.25);vC=vec4(u,w,r4,ao*(.85+.15*u));wt=t+u*pr*.12;}
   p.xz+=uWd*uWind*(.2+smoothstep(.35,.7,gu))*(.8+.3*sin(uT*2.6+r3*30.+fr))*S*.16*wt;vK=vec2(3.,uPl.y);}
- float sD=snowD(x,hh,can);p.y=max(p.y,hh.r+sD*.4);vP=p;gl_Position=uVP*vec4(p,1);}
+ vP=p;/* snow buries plants (the raised snow surface hides them); it never lifts them */gl_Position=uVP*vec4(p,1);}

@@ -1,6 +1,6 @@
 const vec3 SNW=vec3(.90,.90,.89); /* fresh snow albedo, neutral: its blue comes from the sky (docs/design/materials/snow) */
 uniform mat4 uVP,uS0,uS1;uniform vec3 uCam,uL,uLE;uniform vec2 uWd;
-uniform float uSVon,uSVf;uniform vec3 uSVc;uniform sampler2D uSkA,uSkB,uHt,uM,uCan,uG2,uSV;uniform sampler2DShadow uSh;uniform sampler2DArray uTx;
+uniform float uSVon,uSVf;uniform vec3 uSVc;uniform sampler2D uSkA,uSkB,uHt,uM,uCan,uG2,uSV,uFld;uniform sampler2DShadow uSh;uniform sampler2DArray uTx;
 uniform float uSkM,uSnow,uWet,uFog,uT,uWind,uCov,uFlash,uClip,uSeason,uFrost,uYr,uShK;uniform vec3 uGr,uGr2;uniform vec2 uCO;
 vec4 skyL(vec3 d,float l){float v=sqrt(max(asin(clamp(d.y,-1.,1.)),0.)/(PI*.5));vec2 u=vec2(atan(d.z,d.x)/(2.*PI),clamp(v,.006,.995));if(uSkM>=1.)return textureLod(uSkB,u,l);if(uSkM<=0.)return textureLod(uSkA,u,l);return mix(textureLod(uSkA,u,l),textureLod(uSkB,u,l),uSkM);} // one fetch unless the sky is cross-fading
 vec3 amb(vec3 n){vec3 a=mix(skyL(normalize(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3),6.).rgb,skyL(vec3(0,.8,.6),7.).rgb,.5);
@@ -20,7 +20,12 @@ vec3 ambP(vec3 p,vec3 n){if(uSVon<.5)return amb(n);
  vec3 a=mix(skyL(normalize(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3),6.).rgb,skyL(vec3(0,.8,.6),7.).rgb,.5);
  float d=.5-.5*n.y,w=d*d*.85;vec3 b=mix(uGr,vec3(.7),uSnow)*(a*.5*vu+uLE*max(uL.y,0.)*.16*(.35+.65*vu));
  return a*1.2*(1.-w)*v+b*1.18*w+(1.-v)*(1.-w)*uSVf*uSVc*(lum(a)+uLE*max(uL.y,0.)*.3183)+uFlash*vec3(.6,.7,1.)*(.5+.5*n.y);}
-float snowD(vec2 x,vec4 h,float can){return h.g*pow(uSnow,1.15)*(1.-.5*can)*step(max(abs(x.x),abs(x.y)),79.4);}
+/* the ground ledger (gl/field.js): r snow depth, g its density, b leaf litter (layers), a litter freshness */
+vec4 fld(vec2 x){return textureLod(uFld,x/160.+.5,0.);}
+float snowD(vec2 x,vec4 h,float can){return fld(x).r*step(max(abs(x.x),abs(x.y)),79.4);}
+/* the first few cm of snow fill the thatch and the soil's relief (white at once, patchy where thin); only past that
+   does the surface rise, and then it is all snow: the ground under it never grows */
+float snowLift(float d){return max(d-.03,0.);}
 float cloudSh(vec2 x){float n=textureLod(uTx,vec3(x*.0035+uCO,5.),3.).a;return mix(1.,smoothstep(.36,.52,n+.10-uCov*.10),clamp(uCov*2.,0.,.66)*(1.-smoothstep(.7,1.,uCov)));}
 // two cascades in one atlas (near on the left, far on the right); 6-tap rotated disc, blended across the seam
 uniform float uShPx; // one texel of a cascade, in cascade uv

@@ -60,10 +60,12 @@ export async function createGLW(cv) {
     [K.RGBA]: ['rgba8unorm', 4],
     [K.RGBA16F]: ['rgba16float', 8],
     [K.RG16F]: ['rg16float', 4],
+    [K.R16F]: ['r16float', 2],
     [K.RG8]: ['rg8unorm', 2],
     [K.R8]: ['r8unorm', 1],
     [K.R32F]: ['r32float', 4],
     [K.RG32F]: ['rg32float', 8],
+    [K.RGBA32F]: ['rgba32float', 16],
     [K.DEPTH_COMPONENT24]: ['depth24plus', 0],
   };
   const isDepth = (f) => f.startsWith('depth');
@@ -948,13 +950,13 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
     return r;
   };
   // debug: read a w x h block of a depth (or float) texture at level 0, as floats
-  gl._peek = async (x, ox, oy, w, h, step = 1, lv = 0, layer = 0) => {
+  gl._peek = async (x, ox, oy, w, h, step = 1, lv = 0, layer = 0, ch = 'r') => {
     flush();
     const dep = isDepth(x.f);
     const m = dev.createShaderModule({
       code: `@group(0) @binding(0) var t: ${dep ? 'texture_depth_2d' : 'texture_2d<f32>'}; @group(0) @binding(1) var<storage, read_write> o: array<f32>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) g: vec3u) { if (g.x >= ${w}u || g.y >= ${h}u) { return; }
-  let v = textureLoad(t, vec2i(${ox}, ${oy}) + vec2i(g.xy) * ${step}, 0); o[g.y * ${w}u + g.x] = ${dep ? 'v' : 'v.r'}; }`,
+  let v = textureLoad(t, vec2i(${ox}, ${oy}) + vec2i(g.xy) * ${step}, 0); o[g.y * ${w}u + g.x] = ${dep ? 'v' : 'v.' + ch}; }`,
     });
     const p = dev.createComputePipeline({ layout: 'auto', compute: { module: m, entryPoint: 'main' } });
     const sb = dev.createBuffer({ size: w * h * 4, usage: G.STORAGE | G.COPY_SRC }),

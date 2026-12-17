@@ -2,6 +2,7 @@ import { TAU, clamp, lerp, n2, ss, hash, nrm, mul, mix3, lum } from '../core/mat
 import { CALM } from '../core/flags';
 import { S, W, E } from './state';
 import { xeno } from './alien';
+import { snowRate, windAt, tMean, ledgerCover, manual } from './climate';
 
 // weather(dt): ease W towards the chosen or wandering weather (dt<0 snaps). env(): sun, moon, light and season colours into E.
 export const WX = {
@@ -14,38 +15,56 @@ export const WX = {
 };
 export function weather(dt) {
   const s = S.T - Math.floor(S.T),
-    temp = 9.2 + 12.8 * Math.cos(TAU * (s - 0.4)) + 3.1 * Math.cos((TAU * (S.tod - 15)) / 24);
-  let w;
-  if (S.wx === 'auto') {
+    auto = S.wx === 'auto',
+    // the climate's daily mean (sim/climate.js: its winter anomalies and snow spells) with the hour's swing on top
+    temp = (auto ? tMean(S.T) : 9.2 + 12.8 * Math.cos(TAU * (s - 0.4))) + 3.1 * Math.cos((TAU * (S.tod - 15)) / 24);
+  let w; // cover, dark, rain, fog, wind, snow (-1: from the rain and the cold)
+  if (auto) {
     const c = n2(S.D * 0.62 + 3.1, 7.7) * 0.75 + n2(S.D * 1.7, 1.2) * 0.25,
       hot = ss(17, 24, temp),
-      f = ss(0.55, 0.75, n2(S.D * 0.8 + 50, 3)) * (1 - ss(7.5, 10.5, S.tod)) * ss(3, 5, S.tod) * (1 - ss(0.55, 0.7, c));
+      f = ss(0.55, 0.75, n2(S.D * 0.8 + 50, 3)) * (1 - ss(7.5, 10.5, S.tod)) * ss(3, 5, S.tod) * (1 - ss(0.55, 0.7, c)),
+      // snow comes only from the climate's spells, so the ground ledger and the sky agree; drift winds blow with them
+      sr = ss(0.004, 0.09, snowRate(S.T)),
+      dw = windAt(S.T).k;
     w = [
-      ss(0.22, 0.74, c) * 0.96 + 0.06,
-      ss(0.52, 0.85, c) * (0.5 + 0.4 * hot),
-      ss(0.6, 0.74, c),
+      Math.max(ss(0.22, 0.74, c) * 0.96 + 0.06, 0.55 + 0.42 * sr),
+      Math.max(ss(0.52, 0.85, c) * (0.5 + 0.4 * hot), 0.55 * sr), // a heavy fall is a dark, low sky
+      ss(0.6, 0.74, c) * (1 - sr),
       f * 0.8 + 0.1 * ss(0.6, 0.75, c),
-      0.22 + 0.9 * ss(0.3, 0.85, n2(S.D * 1.3 + 9, 5)) * (0.5 + c),
+      Math.max(0.22 + 0.9 * ss(0.3, 0.85, n2(S.D * 1.3 + 9, 5)) * (0.5 + c), 0.4 + 1.25 * dw),
+      sr,
     ];
-  } else w = WX[S.wx];
-  const k = dt < 0 ? 1 : 1 - Math.exp(-dt * (S.wx === 'auto' ? 0.55 : 1.3)),
+  } else {
+    const q = WX[S.wx];
+    w = [q[0], q[1], q[2], q[3], q[4], -1];
+  }
+  const k = dt < 0 ? 1 : 1 - Math.exp(-dt * (auto ? 0.55 : 1.3)),
     cold = 1 - ss(0.2, 2.4, temp);
   W.cov = lerp(W.cov, w[0], k);
   W.dark = lerp(W.dark, w[1] * (1 - 0.55 * cold), k);
   W.rain = lerp(W.rain, w[2] * (1 - cold), k);
-  W.snow = lerp(W.snow, w[2] * cold, k);
+  W.snow = lerp(W.snow, w[5] < 0 ? w[2] * cold : w[5], k); // auto: the climate's spells, never the cloud noise
   W.fog = lerp(W.fog, w[3], k);
-  W.wind = lerp(W.wind, w[4] * (1 - 0.4 * cold), k);
+  W.wind = lerp(W.wind, w[4] * (auto ? 1 : 1 - 0.4 * cold), k);
   W.storm = W.rain > 0.72 && W.dark > 0.6;
+  {
+    // the drift wind (sim/climate.js): how hard it blows over the ground, and which way the wind comes from
+    const d = auto ? windAt(S.T) : { k: ss(0.9, 1.5, W.wind), a: Math.atan2(-0.51, 0.86) };
+    W.drift = lerp(W.drift || 0, d.k, k);
+    const ax = lerp((W.wd || [0.86, -0.51])[0], Math.cos(d.a), k),
+      az = lerp((W.wd || [0.86, -0.51])[1], Math.sin(d.a), k),
+      l = Math.hypot(ax, az) || 1;
+    W.wd = [ax / l, az / l];
+  }
   W.wet = clamp(dt < 0 ? ss(0.1, 0.5, W.rain) : W.wet + dt * (W.rain > 0.1 ? W.rain * 0.22 : -0.035), 0, 1);
-  const yr = Math.floor(S.T),
-    cover = ss(0.79, 0.86, s) * (1 - ss(0.95, 0.995, s)) * (0.45 + 0.55 * hash(yr, 5));
-  W.acc = clamp(
-    dt < 0 ? ss(0.2, 0.8, W.snow) : W.acc + dt * (W.snow > 0.1 ? W.snow * 0.1 : -(0.02 + 0.02 * Math.max(temp, 0))),
-    0,
-    1,
-  );
-  W.cover = clamp(Math.max(cover, W.acc), 0, 1);
+  // snow on the ground: the ledger's mean column (sim/climate.js). A hand-picked snowy sky adds to it as it falls.
+  if (!auto && dt > 0 && S.play && W.snow > 0.05) {
+    const f = W.snow * 0.08 * ((dt / S.yr) * 365); // up to ~8 cm of fresh snow a day of season time
+    manual.snow += f;
+    manual.colSnow = (manual.colSnow || 0) + f;
+  }
+  W.cover = ledgerCover(S.T);
+  W.acc = W.cover;
   W.ice = ss(0.8, 0.87, s) * (1 - ss(0.94, 0.99, s));
   W.temp = temp;
   W.frost =
