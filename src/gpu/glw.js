@@ -61,6 +61,7 @@ export async function createGLW(cv) {
     [K.RGBA16F]: ['rgba16float', 8],
     [K.RG16F]: ['rg16float', 4],
     [K.RG8]: ['rg8unorm', 2],
+    [K.R8]: ['r8unorm', 1],
     [K.R32F]: ['r32float', 4],
     [K.RG32F]: ['rg32float', 8],
     [K.DEPTH_COMPONENT24]: ['depth24plus', 0],

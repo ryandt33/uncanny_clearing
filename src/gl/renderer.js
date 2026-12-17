@@ -5,6 +5,10 @@ import { SP } from '../world/species';
 import { trees, far, IK, rings0 } from '../world/layout';
 import { S, W, E, cam, flags } from '../sim/state';
 import { grow, leafState } from '../sim/growth';
+import { svDensity, svAt, SV } from './skyvis';
+import { FLOW } from '../world/flow';
+import { PEB, PEB_D } from '../world/pebbles';
+import { FS } from '../world/terrain';
 
 // Owns every GPU resource that changes with the frame: ground and canopy maps, render targets,
 // the shadow cascades, the sky painter, the draw passes and the post chain. One render() per frame.
@@ -15,7 +19,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
   const { tex, fbo, bt, VA0 } = h,
     { tX, tN3, pano, SW, SH, SZ, tS, fSh } = tx,
     { MS, M, G2, HG } = ground;
-  const { vSolid, nSolid, gA, gB, gC, gP, gF, shr, flw, vQ, TW, mesh, impV, impVE, nImp, nImpE } = geo;
+  const { vSolid, nSolid, gA, gB, gC, gP, gF, shr, flw, vQ, TW, mesh, impV, impVE, nImp, nImpE, PBA } = geo;
   // ----- ground and canopy maps
   const tG2 = tex(MS, MS, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, G2),
     tH = tex(HS, HS, gl.RG16F, gl.RG, FLT, HG),
@@ -101,6 +105,39 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     bt(4, tC);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texSubImage2D(T2, 0, 0, 0, CS, CS, gl.RG, gl.UNSIGNED_BYTE, can);
+  }
+
+  // ----- sky visibility volume (skyvis.js, svol.fs): rebaked only when the woods change (season step, growth)
+  // the water's flow field (world/flow.js): brooks and pond, read by water.fs
+  const tFl = tex(FS, FS, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, FLOW);
+  // shore pebble cover (world/pebbles.js): the ground draws its pebble texture from it only past the stones' reach
+  const tPd = tex(FS, FS, gl.R8, gl.RED, gl.UNSIGNED_BYTE, Uint8Array.from(PEB_D, (x) => Math.round(x * 255)));
+  const tDn = tex(SV.AT, SV.AT, gl.R8, gl.RED, gl.UNSIGNED_BYTE, null),
+    tSV = tex(SV.AT, SV.AT, gl.RGBA16F, gl.RGBA, HF, null),
+    fSV = { f: fbo(tSV), w: SV.AT, h: SV.AT };
+  let svKey = '',
+    svD = null,
+    svC = [0.1, 0.22, 0.06],
+    svCam = 1;
+  function skyVol() {
+    let g = 0;
+    for (const t of trees) g += t.gc || 0;
+    const key = (Math.round(E.season * 200) / 200).toFixed(3) + '|' + g.toFixed(1);
+    if (key === svKey) return;
+    svKey = key;
+    const r = svDensity(E.season),
+      A = r.A;
+    svD = r.D;
+    svC = r.scat;
+    bt(23, tDn);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(T2, 0, 0, 0, SV.AT, SV.AT, gl.RED, gl.UNSIGNED_BYTE, A);
+    bt(2, tH);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    quad(PG.svol, fSV, () => {});
+    bt(23, null);
   }
 
   // ----- render targets
@@ -344,7 +381,10 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     v3('uLE', E.LE);
     if (u('uWd')) gl.uniform2f(u('uWd'), 0.86, -0.51);
     if (u('uCO')) gl.uniform2f(u('uCO'), S.t * 0.0032, S.t * -0.0016);
-    f('uSkM', DB('skMix') && skM >= 1 ? 0.99999 : skM); // TEMP measurement: force the two-fetch sky path
+    f('uSkM', skM);
+    f('uSVon', DB('noSV') ? 0 : 1);
+    f('uSVf', window.__svf ?? 0.5);
+    if (u('uSVc')) gl.uniform3fv(u('uSVc'), svC);
     f('uSnow', W.cover);
     f('uWet', W.wet);
     f('uFog', 0.0008 + 0.006 * W.rain + 0.009 * W.snow + 0.02 * W.fog * W.fog + 0.0004 * W.cov);
@@ -428,6 +468,11 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     // trunks and branches go after the foliage: bark hidden behind nearer crowns is then rejected by the depth
     // test instead of shaded and overwritten (the picture is the same; about 2 ms at 7680x2160)
     const LF = !DB('trunkFirst');
+    // bark relief as geometry (the displaced shell) within SHD metres; relief depth by bark (oak, birch, smooth, pine)
+    const SHELL = !sh && !bk && clip <= -90 && !DB('noShell'),
+      SHD = 10,
+      BKD = [0.05, 0.004, 0.008, 0.055],
+      near = [];
     const trunks = () => {
     const p = com(bk ? 'treeB' : sh ? 'treeS' : 'tree', VP, eye, clip),
       u = p.u;
@@ -450,12 +495,32 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         gl.uniform1f(u('uBk'), q.bark);
         gl.uniform3fv(u('uBc'), q.bc);
       }
+      // a trunk near the camera gets its bark as geometry (the shell below); its plain stem tucks inside it
+      const shl = SHELL && d < SHD && m.shell();
+      if (u('uShl')) gl.uniform3f(u('uShl'), shl ? shl.top : -1, 0, 0);
+      if (shl) near.push([t, g, q, m, shl]);
       gl.bindVertexArray(m.v);
       if (DB('skTrunk')) continue;
       RD('Trunk', 1);
       gl.drawElements(gl.TRIANGLES, m.lod[L], gl.UNSIGNED_INT, 0);
       RD('Trunk', 0);
       drawn += m.lod[L] / 3;
+    }
+    if (near.length) {
+      const ph = com('treeH', VP, eye, clip),
+        uh = ph.u;
+      for (const [t, g, q, m, shl] of near) {
+        const sc = t.sc * pop(t);
+        gl.uniform4f(uh('uTr'), t.x, t.y, t.z, t.rot);
+        gl.uniform4f(uh('uTg'), g, sc, t.ph, 0);
+        gl.uniform3f(uh('uShl'), shl.top, BKD[q.bark] / sc, q.bark);
+        gl.uniform1f(uh('uBk'), q.bark);
+        gl.uniform3fv(uh('uBc'), q.bc);
+        gl.bindVertexArray(m.v && shl.v);
+        gl.drawElements(gl.TRIANGLES, shl.n, gl.UNSIGNED_INT, 0);
+        drawn += shl.n / 3;
+      }
+      near.length = 0;
     }
     };
     for (const v of vs) v[0].mesh || (v[0].mesh = mesh(v[0].k, v[0].i));
@@ -986,10 +1051,59 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
   }
+  // shore and brook-bed pebbles as geometry: each stone is drawn while it covers about 1.5 px or more, with the denser
+  // mesh once it is big on screen; smaller ones are left to the ground's pebble texture (P10)
+  const pbL = [0, 1, 2, 3].map(() => [new Float32Array(4096 * 8), new Float32Array(4096 * 8)]),
+    pbN = [0, 1, 2, 3].map(() => [0, 0]);
+  function drawPebbles(VP, eye) {
+    if (DB('noPeb') || !PEB.length) return;
+    const k = RH / (2 * C.fy);
+    for (const a of pbN) a[0] = a[1] = 0;
+    for (let i = 0; i < PEB.length; i += 8) {
+      const dx = PEB[i] - eye[0],
+        dy = PEB[i + 1] - eye[1],
+        dz = PEB[i + 2] - eye[2],
+        d = Math.sqrt(dx * dx + dy * dy + dz * dz),
+        px = (PEB[i + 3] * k) / Math.max(d, 0.1);
+      if (px < 1.5) continue;
+      // behind the camera: skip (a cheap cone test against the view direction)
+      if (dx * C.w[0] + dy * C.w[1] + dz * C.w[2] < -0.3) continue;
+      const a = Math.floor((PEB[i + 7] * 37.7) % 1 * 4),
+        l = px > 14 ? 0 : 1;
+      let L = pbL[a][l];
+      const n = pbN[a][l];
+      if ((n + 1) * 8 > L.length) {
+        const M = new Float32Array(L.length * 2);
+        M.set(L);
+        L = pbL[a][l] = M;
+      }
+      L.set(PEB.subarray(i, i + 8), n * 8);
+      pbN[a][l] = n + 1;
+    }
+    com('pebble', VP, eye, -99);
+    for (let a = 0; a < 4; a++)
+      for (let l = 0; l < 2; l++) {
+        const n = pbN[a][l],
+          g = PBA[a][l];
+        if (!n) continue;
+        gl.bindBuffer(gl.ARRAY_BUFFER, g.ib);
+        if (n > g.cap) {
+          g.cap = pbL[a][l].length / 8;
+          gl.bufferData(gl.ARRAY_BUFFER, pbL[a][l], gl.DYNAMIC_DRAW);
+        } else gl.bufferSubData(gl.ARRAY_BUFFER, 0, pbL[a][l].subarray(0, n * 8));
+        gl.bindVertexArray(g.v);
+        gl.drawElementsInstanced(gl.TRIANGLES, g.n, gl.UNSIGNED_SHORT, 0, n);
+        drawn += (g.n / 3) * n;
+      }
+  }
   function drawWater() {
     const p = com('water', C.VP, C.p, -99),
       u = p.u;
     bt(7, tg.rf.t);
+    bt(25, tg.col.t);
+    bt(11, tg.dep);
+    gl.uniform3fv(u('uFw'), C.w);
+    gl.uniform2f(u('uZAB'), -(700 + 0.12) / (700 - 0.12), (-2 * 700 * 0.12) / (700 - 0.12));
     gl.uniform2f(u('uRes'), RW, RH);
     gl.uniform1f(u('uIce'), W.ice);
     gl.uniform1f(u('uRain'), W.rain);
@@ -1131,6 +1245,9 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     bt(6, tX, gl.TEXTURE_2D_ARRAY);
     bt(14, tI[0], gl.TEXTURE_2D_ARRAY);
     bt(15, tI[1], gl.TEXTURE_2D_ARRAY);
+    bt(22, tSV);
+    bt(24, tFl);
+    bt(26, tPd);
   }
   const quad = (p, d, fn) => {
     gl.useProgram(p.p);
@@ -1195,6 +1312,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       }
     }
     if ((TEST && !window.__bench) || fr % 12 === 1) canopy();
+    if (!DB('noSV')) skyVol();
     gpuMark('start');
     bindAll();
     // shadow cascades are fixed in the world, not carried with the camera: the inner one covers the whole meadow,
@@ -1268,6 +1386,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     mark('plants');
     if (!DB('noSolid')) drawSolid(C.VP, C.p, -99, false);
     mark('solid');
+    drawPebbles(C.VP, C.p);
+    mark('pebbles');
     if (!DB('noEdge')) drawTrees(far, C.VP, C.p, -99, false, 1.4);
     mark('edge');
     if (!DB('noWood')) drawWood(C.VP, C.p, -99);
@@ -1275,7 +1395,16 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     if (!DB('noSky')) drawSky(0);
     mark('wood');
     if (window.__occq) occQuery();
-    if (pond && !DB('noWater')) drawWater();
+    if (pond && !DB('noWater')) {
+      // the water refracts the real scene beneath it: resolve the opaque scene (colour and depth) first, so the water,
+      // drawn into the multisampled target, can read it without a feedback loop
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, tg.ms);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tg.col.f);
+      gl.blitFramebuffer(0, 0, RW, RH, 0, 0, RW, RH, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, tg.ms);
+      gl.viewport(0, 0, RW, RH);
+      drawWater();
+    }
     mark('sky+water');
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, tg.ms);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tg.col.f);
@@ -1295,7 +1424,24 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         if (u(n)) gl.uniform3fv(u(n), v);
       if (u('uFr')) gl.uniform1f(u('uFr'), fr);
     };
-    const E0 = E.exp * ad;
+    // incident metering (P8): the light falling on what is looked at (the sky the subject sees, from the volume),
+    // not reflected light, so snow, a dark trunk or the sky in frame do not swing it. Points 1.5 m up along the line
+    // of sight from the orbit target; normalised to the open meadow (~0.5 here: the clearing is ringed by 20 m wood), so only shade opens the exposure up (by a bit
+    // under half its stops, as the eye does)
+    if (svD && !DB('noSV') && (fr % 4 === 0 || TEST)) {
+      // a power mean (p 4) over a fan of points across the view: exposure keys on the lit part of the frame and lets
+      // the shaded masses go dark (P3), as a photographer metering the subject does
+      let m = 0;
+      for (const k of [0.6, 1, 1.6, 2.5])
+        for (const l of [-0.35, 0, 0.35]) {
+          const x = C.p[0] + (C.w[0] + C.u[0] * l) * cam.d * k,
+            z = C.p[2] + (C.w[2] + C.u[2] * l) * cam.d * k;
+          m += svAt(svD, x, pl(x, z) + 1.5, z) ** 4 / 12;
+        }
+      m = m ** 0.25;
+      svCam += (m - svCam) * (TEST && !window.__live ? 1 : 0.25);
+    }
+    const E0 = E.exp * ad * Math.pow(clamp(svCam / 0.5, 0.08, 1), -(window.__svx ?? 0.45));
     bt(11, tg.dep);
     bt(8, tg.col.t);
     const GP = !window.__noPyr;
@@ -1430,6 +1576,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.uniform1f(u('uExp'), E0);
       gl.uniform1f(u('uFr'), TEST ? 1 : fr);
       gl.uniform1f(u('uSh2'), 1.8 + 2 * (1 - rs)); // light sharpening to offset TAA softness
+      gl.uniform1f(u('uZone'), DB('zone') ? 1 : 0); // calibration: Adams zone false colour (docs/design C)
       // AgX over 10.5 stops instead of its stock 16.5: the stock range left the darkest 1% of a sunny frame at 0.21 and read as haze
       gl.uniform3f(u('uAgx'), -8.5, 10.5, 1.6);
       gl.uniform1f(u('uSat'), lerp(0.9, 0.76, E.night) * (1 - 0.12 * W.dark));

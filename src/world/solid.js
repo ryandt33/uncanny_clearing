@@ -10,7 +10,7 @@ export function buildSolid() {
     V.push(p[0], p[1], p[2], n[0], n[1], n[2], m, e, u, v);
     return V.length / 10 - 1;
   };
-  const N = 350,
+  const N = 350, // grid also mirrored in pebbles.js (groundY): keep in step
     K = 3.6,
     c = [3, 2.5],
     S = (i) => (Math.sinh(((i / N) * 2 - 1) * K) / Math.sinh(K)) * 320;

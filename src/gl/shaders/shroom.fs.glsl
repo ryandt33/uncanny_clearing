@@ -29,4 +29,4 @@ void main(){vec3 n=normalize(vN),v=normalize(uCam-vP);float rv=vC.w,ao=1.,sheen=
  float sh=shadow(vP,n,gl_FragCoord.xy)*cloudSh(vP.xz);float d=dot(n,uL),nl=clamp(d*.75+.25,0.,1.); // soft wrap: thin, slightly translucent flesh
  float nv=max(dot(n,v),0.),rim=pow(1.-nv,4.)*sheen; // velvet: faint brightening at grazing angles
  float sp=ggx(n,v,uL,mix(mix(.85,.5,gl),.3,uWet),.04)*(uWet*.6+gl*.25);
- vec3 c=alb*(uLE*nl*sh/PI+amb(n)*ao*.9)+(uLE*sh/PI+amb(n))*rim+uLE*sp*sh;o=vec4(fogc(c,vP),1);}
+ vec3 c=alb*(uLE*nl*sh/PI+ambP(vP,n)*ao*.9)+(uLE*sh/PI+ambP(vP,n))*rim+uLE*sp*sh;o=vec4(fogc(c,vP),1);}

@@ -23,38 +23,71 @@ vec3 frac(vec2 u,vec2 N,float z,float W,float sk){vec2 p=u*N;ivec2 c=ivec2(floor
  return vec3(best,op,fid);}
 // depth across a fissure: 0 at its lip, 1 on its floor (V-shaped walls, narrow flat floor)
 float fdep(vec3 F){return clamp(-F.x/max(F.y,.02),0.,1.);}
+// tiling anisotropic cells (two-pass exact borders, after Quilez): p = u*N, so cells are 1/N.x wide by 1/N.y tall.
+// Returns (distance to the nearest cell border in cell-width units, cell id hash, second id hash, distance to the seed)
+vec4 vcell(vec2 u,vec2 N,float z){vec2 p=u*N;ivec2 i=ivec2(floor(p));vec2 f=p-vec2(i);ivec2 P=ivec2(N);vec2 mr=vec2(0);ivec2 mi=i;float md=9.;
+ for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ivec2 c=i+ivec2(x,y),w=(c+P*8)%P;vec2 r=vec2(x,y)+vec2(.15+.7*h3(ivec3(w,int(z))),.15+.7*h3(ivec3(w,int(z)+7)))-f;float d=dot(r,r);if(d<md){md=d;mr=r;mi=w;}}
+ float e=9.;for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){ivec2 c=i+ivec2(x,y),w=(c+P*8)%P;if(w==mi)continue;vec2 r=vec2(x,y)+vec2(.15+.7*h3(ivec3(w,int(z))),.15+.7*h3(ivec3(w,int(z)+7)))-f;
+  if(dot(mr-r,mr-r)>1e-5)e=min(e,dot(.5*(mr+r),normalize(r-mr)));}
+ return vec4(e,h3(ivec3(mi,int(z)+13)),h3(ivec3(mi,int(z)+19)),sqrt(md));}
+// a furrow's cross-section: flat narrow floor, sloped walls, rounded ridge top (no hard drawn edge: darkness comes from depth)
+float ridge(float e,float w){float t=clamp(e/w,0.,1.);return t*t*(3.-2.*t)*(.75+.25*t);}
 void main(){vec2 u=gl_FragCoord.xy/uR;vec3 c;float h;
- if(uK<.5){// oak: thick weathered plates split by deep interlacing fissures at three scales, plates checked across into blocks
-  vec2 w=u+vec2(.03*(tf(u,4.,1.,4)-.5),.02*(tf(u,4.,3.,4)-.5));
-  vec3 F1=frac(w,vec2(8.,4.),21.,.14,.0),F2=frac(w+vec2(.013,.29),vec2(19.,9.),31.,.085,.45),F3=frac(w+vec2(.37,.61),vec2(46.,20.),41.,.06,.4);
-  float d1=fdep(F1),e1=smoothstep(.0,.045,F1.x),e2=smoothstep(.0,.05,F2.x),e3=smoothstep(.0,.05,F3.x);
-  float f=fract(w.y*15.+.7*tq(w,vec2(26.,1.),51.)),cc=smoothstep(.04,.0,min(f,1.-f)-.002)*smoothstep(.4,.5,tq(w,vec2(40.,15.),53.))*smoothstep(.05,.15,F1.x);
-  float top=.68+.12*(tf(w,8.,7.,4)-.5)+.16*smoothstep(.0,.35,F1.x)+.07*(fib(w,70.,57.)-.5)-.05*smoothstep(.2,.0,vor(u,vec2(70.),59.));
-  float gr=tf(u,128.,61.,3),fb=fib(u,260.,71.);
-  h=top-.26*(1.-e2)-.10*(1.-e3)-.30*cc+.05*(gr-.5);h=mix(.03+.34*pow(1.-d1,3.)+.05*fb,h,e1);h=clamp(h,0.,1.);
-  vec3 pc=mix(vec3(.088,.074,.060),vec3(.150,.132,.108),tf(w,6.,9.,4))*(.82+.36*gr)*(1.-.25*(1.-e3)); // weathered oak plates, albedo ~0.1
-  vec3 fc=mix(vec3(.068,.044,.029)*(.8+.4*fb),vec3(.018,.013,.009),smoothstep(.15,.7,d1));
-  c=mix(fc,pc,e1);c=mix(c,vec3(.07,.05,.035),(1.-e2)*e1*.7);c*=1.-.45*cc;
-  float li=smoothstep(.66,.74,tf(w,5.,44.,5))*smoothstep(.55,.75,h);c=mix(c,vec3(.24,.25,.21)*(.75+.5*tf(u,160.,45.,2)),li*.5); // crustose lichen on the plate tops
+ if(uK<.5){// oak: narrow interlacing ridges between deep V-furrows, about half and half (mature Quercus robur), ridges
+  // broken across into blocks; weathered grey tops, brown walls, dark damp floors; colour follows the relief
+  vec2 w=u+vec2(.028*(tf(u,4.,1.,4)-.5)+.012*(tf(u,16.,2.,3)-.5),.01*(tf(u,4.,3.,3)-.5));
+  vec4 A=vcell(w,vec2(15.,2.),21.),B=vcell(w+vec2(.31,.17),vec2(34.,5.),31.);
+  float r1=ridge(A.x,.30),r2=ridge(B.x,.16);float gr=tf(u,128.,61.,3),fb=fib(u,240.,71.),mo=tf(w,12.,7.,4);
+  float cy=fract(w.y*7.+A.y*3.+.6*tq(w,vec2(15.,1.),51.)),cc=smoothstep(.07,.0,min(cy,1.-cy))*smoothstep(.35,.55,tq(w,vec2(30.,12.),53.))*smoothstep(.2,.5,r1);
+  h=.05+.72*r1*(1.-.28*(1.-r2)*smoothstep(.3,.8,r1))+.10*(mo-.5)*r1+.04*(gr-.5)+.03*(fb-.5)*(1.-r1)-.25*cc;h=clamp(h,0.,1.);
+  vec3 fl=vec3(.032,.023,.016),wl=vec3(.075,.056,.040)*(.85+.3*fb),tp=mix(vec3(.105,.092,.078),vec3(.135,.128,.112),mo)*(.9+.2*A.y);
+  c=mix(fl,wl,smoothstep(.05,.35,h));c=mix(c,tp,smoothstep(.45,.8,h));c*=(.86+.28*gr)*(1.-.35*cc);
+  float li=smoothstep(.62,.72,tf(w,5.,44.,5))*smoothstep(.6,.8,h);c=mix(c,vec3(.24,.25,.21)*(.75+.5*tf(u,160.,45.,2)),li*.45); // crustose lichen on the ridge tops
  }
- else if(uK<1.5){float b=tf(vec2(u.x,u.y*1.),3.,1.,5);float l=smoothstep(.66,.74,tn(vec2(u.x*6.,u.y*44.),44.,3.)*.7+.3*tn(vec2(u.x*14.,u.y*44.),44.,5.));float k=smoothstep(.60,.68,tf(u,4.,11.,5));h=.7-.35*l-.4*k+.15*tf(u,32.,4.,3);c=mix(vec3(.58,.55,.49),vec3(.70,.68,.63),b);c=mix(c,vec3(.09,.075,.065),max(l*.85,k*.9));float gr=tf(u,128.,61.,3);float pl=smoothstep(.62,.70,tq(vec2(u.x*1.,u.y*1.),vec2(4.,70.),77.))*(1.-k);h+=.05*(gr-.5)+.06*pl;c*=.86+.26*gr;c=mix(c,c*vec3(.93,.88,.80),pl*.6);}
- else if(uK<2.5){float b=tn(vec2(u.x*3.,u.y*26.),26.,2.);float l=smoothstep(.62,.72,tn(vec2(u.x*5.,u.y*52.),52.,6.));float v=smoothstep(0.,.25,vor(u,vec2(7.,4.),8.));h=.45+.25*b-.2*l+.15*tf(u,32.,4.,3)+.12*v;c=mix(vec3(.10,.075,.065),vec3(.24,.185,.155),b*.6+.4*tf(u,8.,1.,4))*(1.+.5*l);vec3 F=frac(u+.02*(tf(u,4.,5.,3)-.5),vec2(18.,6.),83.,.07,.55);float e=smoothstep(.0,.08,F.x);float gr=tf(u,128.,61.,3);h=h*mix(.55,1.,e)+.04*(gr-.5);c*=mix(.55,1.,e)*(.85+.3*gr);}
- else if(uK<3.5){// Scots pine: thick grey-brown plates of stacked scales between wide red-brown fissures; fresh orange where scales flaked off
-  vec2 w=u+vec2(.04*(tf(u,4.,1.,4)-.5),.03*(tf(u,4.,41.,4)-.5));vec3 F1=frac(w,vec2(6.,4.),91.,.15,.05),F2=frac(w+vec2(.21,.43),vec2(13.,8.),97.,.075,.35);
-  float d1=fdep(F1),e1=smoothstep(.0,.045,F1.x),e2=smoothstep(.0,.045,F2.x);float st=tf(w,7.,5.,4)*4.+.6*tf(w,22.,13.,3),fl=fract(st),ter=(floor(st)+smoothstep(.0,.12,fl))*.12;
-  float gr=tf(u,128.,61.,3),fb=fib(u,220.,71.);
-  float pf=fract(w.y*9.+.8*tq(w,vec2(14.,1.),99.)),pk=smoothstep(.05,.0,min(pf,1.-pf))*smoothstep(.42,.52,tq(w,vec2(20.,9.),101.))*smoothstep(.04,.14,F1.x);
-  h=.50+ter-.24*(1.-e2)-.32*pk+.05*(gr-.5);h=mix(.04+.3*pow(1.-d1,3.)+.05*fb,h,e1);h=clamp(h,0.,1.);
-  float fresh=smoothstep(.6,.68,tf(w,6.,19.,4)+.25*smoothstep(.3,.0,fl))*e1*e2;vec3 pc=mix(vec3(.11,.085,.07),vec3(.19,.155,.13),tf(w,9.,8.,4))*(.8+.4*gr);pc=mix(pc,vec3(.25,.135,.08)*(.8+.4*gr),fresh*.8);
-  vec3 fc=mix(vec3(.08,.04,.024)*(.8+.4*fb),vec3(.02,.012,.008),smoothstep(.15,.7,d1));c=mix(fc,pc,e1);c*=mix(.6,1.,e2)*(1.-.5*pk);c*=1.-.35*smoothstep(.06,.0,fl)*e1;}
+ else if(uK<1.5){// silver birch: chalk-white papery bark with thin horizontal lenticel dashes, faint peel bands, and small
+  // dark rough patches (fissured) where the bark has cracked; birch is the bright exception (albedo ~0.5)
+  float mo=tf(u,10.,1.,4),gr=tf(u,128.,61.,3);c=mix(vec3(.50,.48,.44),vec3(.64,.62,.57),mo)*(.94+.12*gr);h=.55+.06*(mo-.5)+.03*(gr-.5);
+  float pb=tq(vec2(u.x,u.y),vec2(3.,90.),77.);c*=mix(1.,.9,smoothstep(.6,.75,pb));c=mix(c,c*vec3(1.02,.94,.88),smoothstep(.55,.7,tq(u,vec2(5.,40.),79.))*.5); // peel bands, a little pink-cream
+  vec2 N=vec2(11.,64.),p=u*N+vec2(.5*tq(u,vec2(6.,64.),81.),0.);ivec2 id=ivec2(floor(p));vec2 f=fract(p);ivec2 w=(id+ivec2(N)*8)%ivec2(N);
+  float on=step(.38,h3(ivec3(w,83))),L=(.18+.5*h3(ivec3(w,84)))*.5,cx=.5+(h3(ivec3(w,85))-.5)*(.9-2.*L),dx=(f.x-cx)/L,t=(.10+.12*h3(ivec3(w,86)))*(1.-dx*dx);
+  float le=on*smoothstep(.02,-.02,abs(f.y-.5)-t*.5)*step(abs(dx),1.);c=mix(c,vec3(.10,.085,.075),le*.92);h+=le*(-.18)+on*smoothstep(.2,.0,abs(abs(f.y-.5)-t*.5-.04))*step(abs(dx),1.)*.06;
+  float pm=smoothstep(.70,.78,tf(u+.03*(tf(u,8.,91.,3)-.5),3.,93.,5)+.12*(tf(u,24.,95.,3)-.5));
+  if(pm>0.){vec4 F=vcell(u,vec2(9.,5.),97.);float rr=ridge(F.x,.25);vec3 dk=mix(vec3(.035,.03,.028),vec3(.12,.11,.10),rr)*(.85+.3*gr);c=mix(c,dk,pm);h=mix(h,.15+.6*rr+.05*(gr-.5),pm);}
+ }
+ else if(uK<2.5){// smooth barks (cherry, maple, hazel, willow): satin grey-brown skin stretched across the stem, horizontal
+  // lenticel bands (raised, paler), faint ring lines where the skin peels, fine vertical stretch fibres, grey weathering
+  float mo=tf(u,8.,1.,4),gr=tf(u,128.,61.,3),fb=fib(u,160.,71.);c=mix(vec3(.17,.13,.11),vec3(.21,.165,.14),mo);c=mix(c,vec3(.24,.23,.21),smoothstep(.55,.75,tf(u,5.,3.,5))*.6);
+  h=.5+.05*(mo-.5)+.03*(fb-.5)+.02*(gr-.5);c*=.92+.12*fb;
+  vec2 N=vec2(9.,34.),p=u*N+vec2(.5*tq(u,vec2(5.,34.),61.),0.);ivec2 id=ivec2(floor(p));vec2 f=fract(p);ivec2 w=(id+ivec2(N)*8)%ivec2(N);
+  float on=step(.45,h3(ivec3(w,63))),L=(.12+.3*h3(ivec3(w,64)))*.5,cx=.5+(h3(ivec3(w,65))-.5)*(.9-2.*L),dx=(f.x-cx)/L,t=(.16+.12*h3(ivec3(w,66)))*(1.-dx*dx);
+  float le=on*smoothstep(.03,-.03,abs(f.y-.5)-t*.5)*step(abs(dx),1.);c=mix(c,vec3(.30,.22,.16)*(.85+.3*gr),le*.8);h+=le*.12*(1.-.4*abs(dx));
+  float rl=fract(u.y*11.+.4*tq(u,vec2(4.,11.),67.));float ring=smoothstep(.012,.0,abs(rl-.5)-.004)*smoothstep(.5,.62,tq(u,vec2(9.,11.),69.));c*=1.-.3*ring;h-=.08*ring;
+  vec4 F=vcell(u+.02*(tf(u,6.,5.,3)-.5),vec2(14.,3.),83.);float ck=(1.-ridge(F.x,.06))*smoothstep(.62,.75,tf(u,3.,7.,4));c*=1.-.45*ck;h-=.2*ck; // the odd shallow crack where the girth has split the skin
+ }
+ else if(uK<3.5){// Scots pine, lower stem: thick irregular plates of stacked scales between wide red-brown furrows; each plate
+  // is terraced where scale layers flaked off, the newest layer showing orange-red at the terrace edges
+  vec2 w=u+vec2(.05*(tf(u,4.,1.,4)-.5)+.02*(tf(u,12.,2.,3)-.5),.03*(tf(u,4.,41.,4)-.5));vec4 A=vcell(w+vec2(.06*(tf(u,vec2(2.,8.).x,3.,3)-.5),0.),vec2(6.,2.),91.),B=vcell(w+vec2(.21,.43),vec2(13.,5.),97.);
+  float r1=ridge(A.x,.16+.14*A.z),r2=ridge(B.x,.07);r1*=mix(1.,.55+.45*r2,step(.45,A.y));/* plates 2-3x longer than wide, furrows uneven, some plates split */float gr=tf(u,128.,61.,3),fb=fib(u,220.,71.);
+  float st=(tf(w,9.,5.,4)+.35*A.y)*4.,fl=fract(st),ter=(floor(st)+smoothstep(.0,.18,fl))*.07;
+  h=.06+.55*r1*(.75+.25*r2)+ter*r1+.04*(gr-.5)+.03*(fb-.5)*(1.-r1);h=clamp(h,0.,1.);
+  float fresh=smoothstep(.22,.0,fl)*r1*smoothstep(.4,.6,tf(w,6.,19.,4)+.2*A.z);
+  vec3 tp=mix(vec3(.12,.10,.085),vec3(.17,.145,.125),tf(w,9.,8.,4))*(.9+.2*A.y),fu=vec3(.085,.040,.024)*(.8+.4*fb),fr=vec3(.30,.15,.075);
+  c=mix(fu*mix(.5,1.,smoothstep(.0,.25,h)),tp,smoothstep(.15,.45,r1));c=mix(c,fr*(.85+.3*gr),fresh*.85);c*=(.88+.24*gr)*(1.-.25*smoothstep(.05,.0,fl)*r1);
+ }
  else if(uK<4.5){float a=tf(u,8.,1.,6),v=vor(u,vec2(38.),3.),v2=vor(u+.01*a,vec2(80.),6.);h=clamp((tf(u,16.,12.,6)-.5)*1.1+.5*a+.25+.12*smoothstep(.0,.4,v)-.06,0.,1.);c=mix(vec3(.055,.040,.026),vec3(.175,.135,.085),h)*(.7+.5*v2);c=mix(c,vec3(.20,.165,.09),smoothstep(.62,.8,tn(vec2(u.x*60.+u.y*24.,u.y*60.),60.,4.))*.5);}
  else if(uK<5.5){float a=tf(u,4.,21.,7);h=clamp((a-.5)*1.7+.5,0.,1.);c=vec3(tf(u,8.,31.,5),tf(u,8.,41.,5),tf(u,8.,51.,5))*.4;}
  else if(uK<6.5){vec2 w=u+.012*(tf(u,12.,1.,3)-.5);vec2 per=vec2(24.);vec2 p=w*per;ivec2 i=ivec2(floor(p));float A=9.,B=9.;ivec2 id=i;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ivec2 q=i+ivec2(x,y),g=(q+96)%ivec2(24);vec2 r=vec2(q)+vec2(h3(ivec3(g,2)),h3(ivec3(g,11)))-p;float d=length(r*(.8+.5*h3(ivec3(g,5))));if(d<A){B=A;A=d;id=g;}else B=min(B,d);}
   float e=smoothstep(.56,.12,A)*smoothstep(0.,.10,B-A),r=h3(ivec3(id,7)),r2=h3(ivec3(id,8));float dome=sqrt(e);h=dome*(.55+.4*r)+.05*tf(u,32.,3.,4);vec3 k=r<.4?vec3(.34,.31,.27):r<.7?vec3(.23,.225,.22):r<.88?vec3(.36,.27,.18):vec3(.52,.50,.46);c=k*(.6+.6*r2)*(.75+.5*tf(u,24.,13.,4));{float s=vor(u,vec2(64.),21.);vec3 gr=mix(vec3(.07,.06,.045),vec3(.24,.215,.175)*(.6+.8*tf(u,64.,5.,2)),smoothstep(.03,.3,s));c=mix(gr,c,smoothstep(.04,.22,e));h=max(h,.22*smoothstep(0.,.3,s));}}
  else if(uK<7.5){float b=0.;float tn2=.5;for(int L=0;L<4;L++){float per=L<2?22.:34.;vec2 p=u*per;ivec2 i=ivec2(floor(p));for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){ivec2 q=i+ivec2(x,y),g=(q+int(per)*4)%ivec2(int(per));float a=h3(ivec3(g,L*7+1))*6.283,l=.7+1.0*h3(ivec3(g,L*7+2)),br=.35+.65*h3(ivec3(g,L*7+3));vec2 d=p-vec2(q)-vec2(h3(ivec3(g,L*7+4)),h3(ivec3(g,L*7+5)));vec2 k=vec2(cos(a),sin(a));float t=clamp(dot(d,k)/l,0.,1.);vec2 e=d-k*l*t+vec2(-k.y,k.x)*.22*t*t;float w=smoothstep(.12*(1.-.75*t)+.02,.0,length(e))*br*(.45+.55*t);if(w>b){b=w;tn2=h3(ivec3(g,L*7+6));}}}h=b;c=vec3(tn2,tf(u,9.,61.,4),b);}
- else if(uK<8.5){// weathered stone: strata, pits, hairline cracks, lichen rosettes
-  vec2 w=u+.06*(vec2(tf(u,4.,1.,5),tf(u,4.,5.,5))-.5);float a=tf(u,4.,11.,7),g=tf(u,32.,17.,5);float ck=min(smoothstep(0.,.035,vor(w,vec2(3.),7.)),mix(1.,smoothstep(0.,.05,vor(w,vec2(7.),9.)),.5));float pit=smoothstep(.16,.34,vor(u,vec2(46.),13.)+.25*g);float str=tq(w,vec2(3.,26.),19.);h=clamp((a-.5)*1.1+.42+.16*str+.16*g*pit,0.,1.)*(.35+.65*ck);
-  c=mix(vec3(.155,.150,.142),vec3(.335,.320,.295),clamp(a*.8+g*.55-.2,0.,1.))*(.6+.4*ck)*(.85+.2*str);vec2 q=u*7.;ivec2 id=ivec2(floor(q));for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ivec2 k=(id+ivec2(x,y)+21)%ivec2(7);vec2 o2=vec2(id+ivec2(x,y))+vec2(h3(ivec3(k,61)),h3(ivec3(k,62)))-q;float R=.10+.30*h3(ivec3(k,63)),d=length(o2)+.12*(tf(u,16.,64.,4)-.5)*2.;if(h3(ivec3(k,65))<.75){float m=smoothstep(R,R-.05,d)*(.55+.45*smoothstep(.0,R,d))*smoothstep(.30,.55,tf(u,48.,66.,3)+.12);vec3 lc=h3(ivec3(k,64))<.5?vec3(.42,.44,.34):h3(ivec3(k,64))<.8?vec3(.30,.33,.27):vec3(.50,.33,.08);c=mix(c,lc,m*.75);h+=m*.05;}}}
+ else if(uK<8.5){// weathered granite boulder: broad smooth form, a fine mineral grain (feldspar, grey quartz, dark mica),
+  // a few real fractures rather than a crack network, small pits, and scattered lichen rosettes (mostly grey-green)
+  vec2 w=u+.05*(vec2(tf(u,4.,1.,5),tf(u,4.,5.,5))-.5);float a=tf(u,4.,11.,6),g=tf(u,24.,17.,4);
+  vec4 G=vcell(u,vec2(150.),23.);float gm=G.y;vec3 gc=gm<.55?mix(vec3(.40,.37,.33),vec3(.46,.38,.33),G.z):gm<.86?vec3(.27,.27,.27)*(.85+.3*G.z):vec3(.05,.05,.05);
+  vec3 base=mix(vec3(.25,.24,.22),vec3(.33,.32,.30),a);c=mix(gc,base,.45+.25*g); /* weathering blurs the grain into the stone's tone */
+  float fr=vor(w,vec2(3.),7.),fk=(1.-smoothstep(.0,.018,fr))*smoothstep(.55,.7,tf(w,6.,9.,3));
+  float pt=smoothstep(.05,.0,vor(u,vec2(40.),13.)-.02)*smoothstep(.6,.8,tf(u,12.,15.,3));
+  h=clamp(.5+.28*(a-.5)+.1*(g-.5)+.03*(G.x-.2)-.35*fk-.12*pt,0.,1.);c*=(1.-.5*fk)*(1.-.3*pt);
+  vec2 q=u*7.;ivec2 id=ivec2(floor(q));for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ivec2 k=(id+ivec2(x,y)+21)%ivec2(7);vec2 o2=vec2(id+ivec2(x,y))+vec2(h3(ivec3(k,61)),h3(ivec3(k,62)))-q;float R=.08+.24*h3(ivec3(k,63)),d=length(o2)+.12*(tf(u,16.,64.,4)-.5)*2.;if(h3(ivec3(k,65))<.42){float m=smoothstep(R,R-.04,d)*(.6+.4*smoothstep(.0,R,d))*smoothstep(.30,.55,tf(u,48.,66.,3)+.12);float lk=h3(ivec3(k,64));vec3 lc=lk<.55?vec3(.40,.42,.36):lk<.9?vec3(.26,.29,.24):vec3(.42,.30,.10);c=mix(c,lc,m*.6);h+=m*.03;}}}
  else if(uK>9.5){// fine bark grit, tiled at several times the bark's own scale up close: grains, pits and fibres
   float g=tf(u,64.,81.,4),f=fib(u,180.,83.),p=smoothstep(.0,.25,vor(u,vec2(90.),85.));h=clamp(.5+.55*(g-.5)+.22*(f-.5)+.18*(p-.5),0.,1.);c=vec3(clamp(.5+.6*(g-.5)+.25*(p-.5)+.15*(f-.5),0.,1.));}
  else{// moss cushions

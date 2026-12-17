@@ -1,0 +1,3 @@
+[{"name":"midsum","S":{"T":0.45,"tod":13.33,"wx":"fair"},"cam":{}},
+ {"name":"wideS","S":{"T":0.45,"tod":13.33,"wx":"fair"},"cam":{"x":2.6,"z":2,"h":2.2,"yaw":0.9,"pitch":0.1,"d":16.6}},
+ {"name":"eve","S":{"T":0.45,"tod":18.5,"wx":"fair"},"cam":{}}]

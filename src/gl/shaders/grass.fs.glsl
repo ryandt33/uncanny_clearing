@@ -3,5 +3,5 @@ void main(){vec3 n=normalize(vN),v=normalize(uCam-vP);vec3 alb=mix(uGr,uGr2,vC.y
  float sn=max(uFrost*.75*(1.-.6*(1.-vC.z)),min(uSnow*1.3,1.))*smoothstep(.2,1.,vC.x)*(.30+.65*fract(vC.w*13.));alb=mix(alb,vec3(.82,.86,.92),sn);
  float sh=shadow(vP,vec3(0,1,0),gl_FragCoord.xy)*cloudSh(vP.xz);float d=dot(n,uL);float nl=clamp(d*.8+.2,0.,1.);float bk=pow(max(dot(-v,uL),0.),4.);
  vec3 h=normalize(v+uL);float sp=pow(max(dot(n,h),0.),26.)*(.03+.2*uWet)*vC.x;
- vec3 c=alb*uLE*nl*sh/PI*(.45+.55*vC.z)+alb*vec3(1.5,1.5,.5)*uLE*(bk*.85+.13)*sh*vC.x/PI*(1.-sn)+uLE*sp*sh*.4+alb*amb(n)*vC.z*1.05;
+ vec3 c=alb*uLE*nl*sh/PI*(.45+.55*vC.z)+alb*vec3(1.5,1.5,.5)*uLE*(bk*.85+.13)*sh*vC.x/PI*(1.-sn)+uLE*sp*sh*.4+alb*ambP(vP,n)*vC.z*1.05;
  o=vec4(fogc(c,vP),1);}

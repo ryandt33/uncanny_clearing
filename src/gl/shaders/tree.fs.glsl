@@ -12,7 +12,11 @@ if(vP.y<uClip)discard;
 #elif !defined(SHADOW)
  vec3 N=normalize(vN),v=normalize(uCam-vP);float dc=length(uCam-vP);mat3 M=cotan(N,vP,vU);vec2 uv=vU,dx=dFdx(vU),dy=dFdy(vU);float big=smoothstep(.035,.11,vR),ps=1.,h0=textureGrad(uTx,vec3(vU,uBk),dx,dy).a;
  // parallax with self-shadow through the bark relief: deep fissures for oak and pine, shallow on the smooth barks
- if(vR>.04){float k=big;float dp=(uBk<.5?.048:uBk<1.5?.010:uBk<2.5?.016:.055)*k;vec3 V=v*M;uv=pom(vU,uBk,V,dp,dx,dy,mix(40.,16.,clamp(V.z,0.,1.)),h0);ps=mix(1.,pomSh(uv,uBk,uL*M,h0,dp,dx,dy),k);}
+ if(vR>.04){float k=big;float dp=(uBk<.5?.048:uBk<1.5?.010:uBk<2.5?.016:.055)*k;vec3 V=v*M;
+#ifndef SHELL
+uv=pom(vU,uBk,V,dp,dx,dy,mix(40.,16.,clamp(V.z,0.,1.)),h0);
+#endif
+ps=mix(1.,pomSh(uv,uBk,uL*M,h0,dp,dx,dy),k);}
  vec4 t=textureGrad(uTx,vec3(uv,uBk),dx,dy),m=textureGrad(uNm,vec3(uv,uBk),dx,dy);vec3 tn=vec3(m.xy*2.-1.,0.);tn.xy*=mix(.55,1.6,big);
  float pu=uBk>2.5&&uBk<3.5?smoothstep(5.,9.,vO.y)*big:0.;tn.xy*=1.-.5*pu; // pine: thin papery orange flakes up the stem
  // grit: a fine grain/fibre layer at six times the bark's scale keeps close views gritty instead of smeared
@@ -32,8 +36,8 @@ if(vP.y<uClip)discard;
  float cl=texture(uTx,vec3(vP.xz*1.7+vP.y*1.1,5.)).a;float sn=uSnow*smoothstep(.0,.16,N.y-.50+(cl-.5)*1.1+(t.a-.5)*.35+.2*(uSnow-.6));alb=mix(alb,vec3(.82,.86,.92),sn);ro=mix(ro,.85,sn);cav=mix(cav,1.,sn);
  // crevices: light reaching the floor of a fissure is mostly blocked by its walls
  float cr=mix(1.,mix(.18,1.,smoothstep(.04,.62,h0))*mix(.75,1.,gm.a),big*(1.-sn));
- float ao=cav*cr*mix(.5,1.,smoothstep(0.,.5,vO.y))*(1.-.45*smoothstep(1.5,4.,vO.y));float sh=shadow(vP,N,gl_FragCoord.xy)*cloudSh(vP.xz)*ps*smoothstep(-.05,.12,dot(N,uL));
+ float ao=cav*cr*mix(.5,1.,smoothstep(0.,.5,vO.y))*(uSVon>.5?1.:1.-.45*smoothstep(1.5,4.,vO.y));float sh=shadow(vP,N,gl_FragCoord.xy)*cloudSh(vP.xz)*ps*smoothstep(-.05,.12,dot(N,uL));
  float nl=onD(n,v,uL,mix(.25,.55,big)*(1.-.6*uWet))*mix(1.,cr,.6);
- vec3 Am=amb(n);Am=mix(Am,vec3(lum(Am))*vec3(.97,1.,1.05),.55);vec3 c=alb*(uLE*nl*sh/PI+Am*ao)+uLE*sh*ggx(n,v,uL,ro,.03)*cav*cav*cr*(.12+.88*uWet)+envS(n,v,ro,.03)*ao*cav*(.012+.5*uWet);o=vec4(fogc(c,vP),1);
+ vec3 Am=ambP(vP,n);Am=mix(Am,vec3(lum(Am))*vec3(.97,1.,1.05),.55);vec3 c=alb*(uLE*nl*sh/PI+Am*ao)+uLE*sh*ggx(n,v,uL,ro,.03)*cav*cav*cr*(.12+.88*uWet)+envSP(vP,n,v,ro,.03)*ao*cav*(.012+.5*uWet);o=vec4(fogc(c,vP),1);
 #endif
 }

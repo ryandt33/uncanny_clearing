@@ -1,10 +1,24 @@
 uniform mat4 uVP,uS0,uS1;uniform vec3 uCam,uL,uLE;uniform vec2 uWd;
-uniform sampler2D uSkA,uSkB,uHt,uM,uCan,uG2;uniform sampler2DShadow uSh;uniform sampler2DArray uTx;
+uniform float uSVon,uSVf;uniform vec3 uSVc;uniform sampler2D uSkA,uSkB,uHt,uM,uCan,uG2,uSV;uniform sampler2DShadow uSh;uniform sampler2DArray uTx;
 uniform float uSkM,uSnow,uWet,uFog,uT,uWind,uCov,uFlash,uClip,uSeason,uFrost,uYr,uShK;uniform vec3 uGr,uGr2;uniform vec2 uCO;
 vec4 skyL(vec3 d,float l){float v=sqrt(max(asin(clamp(d.y,-1.,1.)),0.)/(PI*.5));vec2 u=vec2(atan(d.z,d.x)/(2.*PI),clamp(v,.006,.995));if(uSkM>=1.)return textureLod(uSkB,u,l);if(uSkM<=0.)return textureLod(uSkA,u,l);return mix(textureLod(uSkA,u,l),textureLod(uSkB,u,l),uSkM);} // one fetch unless the sky is cross-fading
 vec3 amb(vec3 n){vec3 a=mix(skyL(normalize(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3),6.).rgb,skyL(vec3(0,.8,.6),7.).rgb,.5);
  float d=.5-.5*n.y;vec3 b=mix(uGr,vec3(.7),uSnow)*(a*.5+uLE*max(uL.y,0.)*.16);return mix(a*1.20,b*1.18,d*d*.85)+uFlash*vec3(.6,.7,1.)*(.5+.5*n.y);}
 vec4 hmap(vec2 x){return textureLod(uHt,x/160.+.5,0.);}
+// ----- sky visibility (P1/P2 in docs/design): how much open sky a point sees, from the baked volume (svol.fs)
+vec4 svS(vec3 p){float kf=clamp((p.y-hmap(p.xz).r)/1.5-.5,0.,15.);float k0=floor(kf),k1=min(k0+1.,15.);vec2 c=clamp((p.xz+80.)*.5,.5,79.5);
+ return mix(textureLod(uSV,(vec2(mod(k0,4.),floor(k0/4.))*80.+c)/320.,0.),textureLod(uSV,(vec2(mod(k1,4.),floor(k1/4.))*80.+c)/320.,0.),kf-k0);}
+// cosine-weighted sky visibility for normal n, relative to an open hemisphere (1 in the open, toward 0 under cover)
+float skyVis(vec3 p,vec3 n){if(uSVon<.5)return 1.;vec4 c=svS(p);float e=.886227*c.x+1.023327*dot(c.yzw,n);return clamp(e/max(1.5708+1.5708*n.y,.6),0.,1.);}
+// sky light through the volume: the open-sky ambient scaled by what the point sees, plus the light the leaves themselves
+// scatter on (a leaf reflects and transmits about a fifth of what lands on it, mostly green)
+vec3 ambP(vec3 p,vec3 n){if(uSVon<.5)return amb(n);
+ // as amb(), but the crowns take only the sky's share; the light bounced up off the ground is shaded only where the
+ // ground itself is (half as much); what the sky doesn't reach is lit by the crowns, by the light the leaves scatter
+ vec4 c=svS(p);float v=clamp((.886227*c.x+1.023327*dot(c.yzw,n))/max(1.5708+1.5708*n.y,.6),0.,1.),vu=clamp((.886227*c.x+1.023327*c.z)/3.1416,0.,1.);
+ vec3 a=mix(skyL(normalize(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3),6.).rgb,skyL(vec3(0,.8,.6),7.).rgb,.5);
+ float d=.5-.5*n.y,w=d*d*.85;vec3 b=mix(uGr,vec3(.7),uSnow)*(a*.5*vu+uLE*max(uL.y,0.)*.16*(.35+.65*vu));
+ return a*1.2*(1.-w)*v+b*1.18*w+(1.-v)*(1.-w)*uSVf*uSVc*(lum(a)+uLE*max(uL.y,0.)*.3183)+uFlash*vec3(.6,.7,1.)*(.5+.5*n.y);}
 float snowD(vec2 x,vec4 h,float can){return h.g*pow(uSnow,1.15)*(1.-.5*can)*step(max(abs(x.x),abs(x.y)),79.4);}
 float cloudSh(vec2 x){float n=textureLod(uTx,vec3(x*.0035+uCO,5.),3.).a;return mix(1.,smoothstep(.36,.52,n+.10-uCov*.10),clamp(uCov*2.,0.,.66)*(1.-smoothstep(.7,1.,uCov)));}
 // two cascades in one atlas (near on the left, far on the right); 6-tap rotated disc, blended across the seam

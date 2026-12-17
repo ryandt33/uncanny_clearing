@@ -12,4 +12,4 @@ void main(){vec3 alb;float al=1.;
   else{e=.62+.3*abs(cos(t*5.))+.06*cos(t*31.)-r;alb=r<.25?vec3(.12,.08,.30):vec3(.14,.20,.62);}
   al=clamp(.5+e/fw,0.,1.);if(vC.z>3.5)al*=mix(1.,.55,smoothstep(.15,.6,fw));if(al<.1)discard;}
  vec3 n=normalize(vN),v=normalize(uCam-vP);float sh=shadow(vP,vec3(0,1,0),gl_FragCoord.xy)*cloudSh(vP.xz);float d=dot(n,uL);float bk=pow(max(dot(-v,uL),0.),3.);
- vec3 c=alb*(uLE*(clamp(d*.75+.25,0.,1.)+bk*.5)*sh/PI+amb(n));o=vec4(fogc(c,vP),al);}
+ vec3 c=alb*(uLE*(clamp(d*.75+.25,0.,1.)+bk*.5)*sh/PI+ambP(vP,n));o=vec4(fogc(c,vP),al);}

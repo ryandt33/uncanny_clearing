@@ -226,6 +226,7 @@ export function growTree(sd, k) {
   let v = 0,
     w = 0;
   const lod = [0, 0, 0];
+  let shell = null; // the trunk chain's rings, for the dense displaced bark shell drawn up close (buildShell)
   // per node: the ring frame and bark texture coordinates of the thickest tube through it, so a branch starts its
   // bark exactly where its parent's is at the fork (chains run thickest first, so the parent is always done)
   const nU = new Float32Array(n * 3),
@@ -311,6 +312,7 @@ export function growTree(sd, k) {
       u = nrm(sub(u, mul(t, dot(u, t))));
       const bi = cross(t, u);
       if (i) ln += len(sub(P, RG[i - 1].P));
+      if (trunk) (shell || (shell = { R: [], rep, mir, u0 })).R.push({ P, Q, u: [...u], bi, T, dd, rf, Tp, v: ln * vs + v0 });
       if (!nS[a]) {
         nS[a] = 1;
         nU.set(u, a * 3);
@@ -393,5 +395,53 @@ export function growTree(sd, k) {
     CF[o + 5] = c[4];
     tbs[i] = c[1];
   });
-  return { vb, ix, lod: [w, lod[0], lod[1], lod[2]], cb, tbs, n: cl.length, nodes: n };
+  return { vb, ix, lod: [w, lod[0], lod[1], lod[2]], cb, tbs, n: cl.length, nodes: n, shell };
+}
+
+// the bark shell: the lower trunk again, densely tessellated (S around, a ring every `step` metres up to `top`), in the
+// trunk mesh's own vertex layout, so tree.vs grows it exactly like the trunk and then displaces it by the bark relief
+export function buildShell(sh, top = 5, S = 96, step = 0.015) {
+  const R = sh.R,
+    L = [];
+  for (let i = 0; i + 1 < R.length && R[i].P[1] < top; i++) {
+    const a = R[i],
+      b = R[i + 1],
+      n = Math.max(1, Math.ceil(len(sub(b.P, a.P)) / step));
+    for (let k = 0; k < n; k++) {
+      const f = k / n,
+        m = (x, y) => x + (y - x) * f,
+        m3 = (x, y) => [m(x[0], y[0]), m(x[1], y[1]), m(x[2], y[2])];
+      L.push({ P: m3(a.P, b.P), Q: m3(a.Q, b.Q), u: nrm(m3(a.u, b.u)), bi: nrm(m3(a.bi, b.bi)), T: m(a.T, b.T), dd: m(a.dd, b.dd), rf: m(a.rf, b.rf), Tp: m(a.Tp, b.Tp), v: m(a.v, b.v) });
+    }
+    if (b.P[1] >= top || i + 2 === R.length) L.push(b);
+  }
+  const vb = new ArrayBuffer(L.length * (S + 1) * 52),
+    F = new Float32Array(vb),
+    I8 = new Int8Array(vb),
+    ix = new Uint32Array(Math.max(0, L.length - 1) * S * 6);
+  let v = 0,
+    w = 0;
+  for (let i = 0; i < L.length; i++) {
+    const { P, Q, u, bi, T, dd, rf, Tp } = L[i];
+    for (let j = 0; j <= S; j++, v++) {
+      const an = (j / S) * TAU,
+        d = add(mul(u, Math.cos(an)), bi, Math.sin(an)),
+        o = v * 13,
+        B = v * 52 + 24;
+      F.set(P, o);
+      F.set(Q, o + 3);
+      I8[B] = d[0] * 127;
+      I8[B + 1] = d[1] * 127;
+      I8[B + 2] = d[2] * 127;
+      I8[B + 3] = 127;
+      F[o + 7] = T;
+      F[o + 8] = dd;
+      F[o + 9] = rf;
+      F[o + 10] = Tp;
+      F[o + 11] = sh.mir ? sh.u0 + sh.rep * 0.5 * (1 - Math.abs((2 * j) / S - 1)) : (j / S) * sh.rep;
+      F[o + 12] = L[i].v;
+      if (i && j < S) ix.set([v - S - 1, v - S, v, v - S, v + 1, v], w), (w += 6);
+    }
+  }
+  return { vb, ix, n: w, top: Math.min(top, L.length ? L[L.length - 1].P[1] : 0) };
 }

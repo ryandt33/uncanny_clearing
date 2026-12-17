@@ -13,6 +13,8 @@ export const PROGRAMS = (() => {
     L.push([n, n + '.vs', n + '.fs', '', 1], [n + 'S', n + '.vs', n + '.fs', '#define SHADOW\n', 1]);
     if (n !== 'solid') L.push([n + 'B', n + '.vs', n + '.fs', '#define BAKE\n', 1]);
     // leaf depth prepass: the colour pass's alpha-to-coverage mask and depth, nothing else
+    // the displaced bark shell of trunks near the camera (tree.vs displaces, tree.fs drops its parallax)
+    if (n === 'tree') L.push(['treeH', 'tree.vs', 'tree.fs', '#define SHELL\n', 1]);
     if (n === 'leaf') L.push(['leafP', 'leaf.vs', 'leaf.fs', '#define SHADOW\n#define PRE\n', 1]);
     // geometric conifer needles in the main view: opaque, so no discard and no alpha-to-coverage, and early depth works
     if (n === 'leaf') L.push(['leafN', 'leaf.vs', 'leaf.fs', '#define NDL\n', 1]);
@@ -20,16 +22,16 @@ export const PROGRAMS = (() => {
     // rejection stays on
     L.push([n + 'C', n + '.vs', n + '.fs', '#define CLIP\n', 1]);
   }
-  for (const n of ['grass', 'flower', 'water', 'sky', 'part', 'imp', 'plant', 'shroom']) L.push([n, n + '.vs', n + '.fs', '', 1]);
+  for (const n of ['grass', 'flower', 'water', 'sky', 'part', 'imp', 'plant', 'shroom', 'pebble']) L.push([n, n + '.vs', n + '.fs', '', 1]);
   L.push(['impC', 'imp.vs', 'imp.fs', '#define CLIP\n', 1]);
-  for (const n of ['down', 'up', 'final', 'shmm']) L.push([n, 0, n + '.fs', '', 0]);
+  for (const n of ['down', 'up', 'final', 'shmm', 'svol']) L.push([n, 0, n + '.fs', '', 0]);
   for (const n of ['gi', 'vol', 'comp', 'taa', 'meter', 'pyr']) L.push([n, 0, n + '.fs', '', 2]);
   return L;
 })();
 // fragment bodies that take the material helpers (normal maps, POM, GGX) unless drawn for shadow or bake
-export const MAT = ['tree.fs', 'leaf.fs', 'solid.fs', 'water.fs', 'shroom.fs', 'plant.fs'];
+export const MAT = ['tree.fs', 'leaf.fs', 'solid.fs', 'water.fs', 'shroom.fs', 'plant.fs', 'imp.fs', 'pebble.fs'];
 // texture unit for each sampler uniform
 export const UN = {
   uSkA: 0, uSkB: 1, uHt: 2, uM: 3, uCan: 4, uSh: 5, uTx: 6, uRf: 7, uA: 8, uB: 9, uC: 10,
-  uDp: 11, uN3: 12, uG2: 13, uIa: 14, uIb: 15, uLfT: 16, uNm: 17, uZp: 19, uCp: 20, uShM: 18, uShD: 21,
+  uDp: 11, uN3: 12, uG2: 13, uIa: 14, uIb: 15, uLfT: 16, uNm: 17, uZp: 19, uCp: 20, uShM: 18, uShD: 21, uSV: 22, uDn: 23, uFl: 24, uScn: 25, uPd: 26,
 };

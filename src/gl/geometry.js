@@ -1,6 +1,6 @@
 import { TAU } from '../core/math';
 import { SP } from '../world/species';
-import { growTree } from '../world/growTree';
+import { growTree, buildShell } from '../world/growTree';
 import { impI, impE } from '../world/layout';
 
 // Static meshes: ground and props, instanced grass/plant/flower/mushroom cards, leaf and twig cards,
@@ -206,8 +206,26 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
       ])
         SP[k].m.push(ndl(Math.ceil(SP[k].nl / 2), nn, b));
   }
+  const tubeVao = (vb, ix) =>
+    vao(() => {
+      buf(vb);
+      attr(0, 3, FLT, 0, 52, 0);
+      attr(1, 3, FLT, 0, 52, 12);
+      attr(2, 4, gl.BYTE, 1, 52, 24);
+      attr(3, 4, FLT, 0, 52, 28);
+      attr(4, 2, FLT, 0, 52, 44);
+      buf(ix, gl.ELEMENT_ARRAY_BUFFER);
+    });
   function upload(g, k) {
     const m = { k, tbs: g.tbs, n: g.n, lod: g.lod, nodes: g.nodes, cb: window.__cullStat ? g.cb : null };
+    // the displaced bark shell, built the first time the tree is seen up close
+    m.shell = () => {
+      if (m.sh === undefined) {
+        const b = g.shell && buildShell(g.shell);
+        m.sh = b && b.n ? { v: tubeVao(b.vb, b.ix), n: b.n, top: b.top } : null;
+      }
+      return m.sh;
+    };
     m.v = vao(() => {
       buf(g.vb);
       attr(0, 3, FLT, 0, 52, 0);
@@ -281,5 +299,63 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
       }),
     impV = mkI(impI),
     impVE = mkI(impE);
-  return { vSolid, nSolid, gA, gB, gC, gP, gF, shr, flw, bQ, vQ, TW, mesh, impV, impVE, nImp, nImpE };
+  // pebbles: four water-worn archetypes (flattened later per stone), each at two levels of detail, drawn instanced from
+  // per-frame lists (renderer). An archetype is a lumpy ellipsoid of unit diameter, its outline from a few low bumps.
+  const PBA = [];
+  for (let k = 0; k < 4; k++)
+    PBA.push(
+      [
+        [18, 10],
+        [8, 5],
+      ].map(([U, W]) => {
+        const rz = [0.62, 0.78, 0.9, 0.7][k],
+          ph = k * 1.7,
+          rad = (a, b) =>
+            0.5 *
+            (1 +
+              0.07 * Math.sin(a * 2 + ph) * Math.sin(b) +
+              0.05 * Math.sin(a * 3 + b * 2 + ph * 2) +
+              0.03 * Math.cos(a * 5 + ph + b));
+        const P = (i, j) => {
+          const a = (i / U) * TAU,
+            b = (j / W) * Math.PI,
+            r = rad(a, b);
+          return [Math.sin(b) * Math.cos(a) * r, Math.cos(b) * r, Math.sin(b) * Math.sin(a) * r * rz];
+        };
+        const V = [],
+          I = [];
+        for (let j = 0; j <= W; j++)
+          for (let i = 0; i <= U; i++) {
+            const p = P(i, j),
+              e = 1e-3,
+              t1 = P(i + e * U, j),
+              t2 = P(i, Math.min(W, j + e * W)),
+              u = [t1[0] - p[0], t1[1] - p[1], t1[2] - p[2]],
+              w = [t2[0] - p[0], t2[1] - p[1], t2[2] - p[2]];
+            let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+            const l = Math.hypot(...n);
+            n = l > 1e-9 ? n.map((x) => x / l) : [0, j ? -1 : 1, 0];
+            if (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] < 0) n = n.map((x) => -x);
+            V.push(...p, ...n);
+          }
+        for (let j = 0; j < W; j++)
+          for (let i = 0; i < U; i++) {
+            const a = j * (U + 1) + i;
+            I.push(a, a + U + 1, a + 1, a + 1, a + U + 1, a + U + 2);
+          }
+        const ib = gl.createBuffer(),
+          v = vao(() => {
+            buf(new Float32Array(V));
+            attr(0, 3, FLT, 0, 24, 0);
+            attr(1, 3, FLT, 0, 24, 12);
+            gl.bindBuffer(gl.ARRAY_BUFFER, ib);
+            gl.bufferData(gl.ARRAY_BUFFER, 32 * 4096, gl.DYNAMIC_DRAW);
+            attr(2, 4, FLT, 0, 32, 0, 1);
+            attr(3, 4, FLT, 0, 32, 16, 1);
+            buf(new Uint16Array(I), gl.ELEMENT_ARRAY_BUFFER);
+          });
+        return { v, ib, n: I.length, cap: 4096 };
+      }),
+    );
+  return { vSolid, nSolid, gA, gB, gC, gP, gF, shr, flw, bQ, vQ, TW, mesh, impV, impVE, nImp, nImpE, PBA };
 }
