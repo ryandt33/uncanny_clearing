@@ -14,9 +14,9 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
  float ci=float(gl_InstanceID)*uMC.x+aL.w;if(ci>=uMC.y){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;return;}
  float g=uTg.x,rn=aD.w*.5+.5;float a=g-aP.w;
  float s=smoothstep(0.,.02,a)*(1.-smoothstep(uLife-.06,uLife,a))*(1.-smoothstep(aE-.05,aE,g));
- if(uTwig>.5){s=smoothstep(0.,.03,a)*(1.-smoothstep(uLife-.12,uLife-.04,a))*(1.-smoothstep(aE-.05,aE,g));if(s<.02||fract(rn*77.7)>.46){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;return;}
+ if(uTwig>.5){s=smoothstep(0.,.03,a)*(1.-smoothstep(uLife-.12,uLife-.04,a))*(1.-smoothstep(aE-.05,aE,g));if(s<.02||fract(rn*77.7)>mix(.46,.14,uPap)){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;return;}
   vec3 d=normalize(aD.xyz);vec3 x=normalize(cross(d,abs(d.y)<.9?vec3(0,1,0):vec3(1,0,0))),z=cross(d,x);float j=aL.z,K=s*uKS,h=fract(rn*57.3+j*.37),az=j*2.4+rn*31.;vec3 sd=x*cos(az)+z*sin(az);vec3 b=aP.xyz,ax=d;float Ln=uSp.y*1.15*K;
-  if(j>.5){b+=d*Ln*(.12+.21*j);ax=normalize(d*.72+sd*(.55+.3*h)+vec3(0,.12-uDrp*.3,0));Ln*=.62-.10*j+.2*h;}float t=aL.x;vec3 q=b+ax*t*Ln+(sd*sin(t*5.+h*6.)+vec3(0,-uDrp*t*t*.9,0))*Ln*.07;vec3 l=q*uTg.y;l+=sway(l,uTg.z);float cs=cos(uTr.w),sn=sin(uTr.w);vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;vec3 wa=vec3(cs*ax.x+sn*ax.z,ax.y,-sn*ax.x+cs*ax.z);vec3 tc=uCam-vP;float ds=length(tc);tc/=ds;vec3 w=normalize(cross(wa,tc)+1e-5);float r=max((j<.5?.0019:.0013)*(1.15-.85*t)*uTg.y,ds*.00023);vP+=w*aL.y*r;vN=normalize(w*aL.y*.9+tc*.6);vU=vec2(t,aL.y);vC=vec4(h,.85,rn,0.);vTy=9.;gl_Position=uVP*vec4(vP,1);return;}
+  if(j>.5){b+=d*Ln*(.12+.21*j);ax=normalize(d*.72+sd*(.55+.3*h)+vec3(0,.12-uDrp*.3,0));Ln*=.62-.10*j+.2*h;}float t=aL.x;vec3 q=b+ax*t*Ln+(sd*sin(t*5.+h*6.)+vec3(0,-uDrp*t*t*.9,0))*Ln*.07;vec3 l=q*uTg.y;l=alW(l,uTr);l+=sway(l,uTg.z,uTr);float cs=cos(uTr.w),sn=sin(uTr.w);vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;vec3 wa=vec3(cs*ax.x+sn*ax.z,ax.y,-sn*ax.x+cs*ax.z);vec3 tc=uCam-vP;float ds=length(tc);tc/=ds;vec3 w=normalize(cross(wa,tc)+1e-5);float r=max((j<.5?.0019:.0013)*(1.15-.85*t)*uTg.y,ds*.00023);vP+=w*aL.y*r;vN=normalize(w*aL.y*.9+tc*.6);vU=vec2(t,aL.y);vC=vec4(h,.85,rn,0.);vTy=9.;gl_Position=uVP*vec4(vP,1);return;}
  if(uNd>.5){ // conifer needles: each spray is a shoot with uNd needles set in a spiral, drawn as thin camera-facing strips
   // needles live in a 56-needle spiral; the 28 and 14 meshes hold every 2nd / 4th of them. A needle survives thinning (uKn >= 1)
   // while its bit-reversed rank is under 1/uKn, so the sparser meshes hold exactly the survivors and the switch is invisible
@@ -30,7 +30,7 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
   float nl=uLf.y*1.65*(1.-.45*f*f)*(.8+.4*hm)*smoothstep(0.,.08,f+.04);
   vec3 b=aP.xyz+d*fr*uSp.y*K+(ax*f*Ls-vec3(0,1,0)*f*f*Ls*.16)*K;float t=aL.x;vec3 c=b+(nd*t-vec3(0,1,0)*t*t*.08)*nl*K;
   vec3 q=aP.xyz-vec3(0,uH*g*.6,0),no=normalize(q+vec3(0,.12*uH*g,0));
-  vec3 l=c*uTg.y;l+=sway(l,uTg.z);l+=vec3(sin(uT*5.3+ri*40.),cos(uT*6.1+ri*70.),sin(uT*4.7+ri*20.))*f*uLf.x*uWind*.10;
+  vec3 l=c*uTg.y;l=alW(l,uTr);l+=sway(l,uTg.z,uTr);l+=vec3(sin(uT*5.3+ri*40.),cos(uT*6.1+ri*70.),sin(uT*4.7+ri*20.))*f*uLf.x*uWind*.10;
   float cs=cos(uTr.w),sn=sin(uTr.w);vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;vec3 wa=normalize(vec3(cs*nd.x+sn*nd.z,nd.y,-sn*nd.x+cs*nd.z)),wn=vec3(cs*no.x+sn*no.z,no.y,-sn*no.x+cs*no.z);
   vec3 tc=uCam-vP;float ds=length(tc);tc/=ds;vec3 w=normalize(cross(wa,tc)+1e-5);float r=max(.00125*uTg.y*(1.-.5*t),ds*.00026)*uKn*nk;vP+=w*aL.y*r;
   vec3 tq=normalize(tc-wa*dot(tc,wa)+1e-5);vN=normalize(w*aL.y*.9+tq*.45+wn*.35);
@@ -49,7 +49,7 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
  else{vec3 ax=normalize(d*(.35+.5*i/uSp.x)+sd*.9-vec3(0,uDrp+.12*sin(ri*9.),0));vec3 up=normalize(vec3(0,.8,0)+no*.7+(fract(vec3(ri*7.1,ri*13.7,ri*31.3))-.5)*1.5);vec3 w=normalize(cross(ax,up));n=normalize(cross(w,ax));
   float L=uLf.x*(.75+.5*fract(ri*5.3)),W=uLf.y*L;if(fl>.5){L*=.5;W=L*.5;}
   c=aP.xyz+d*(i+.6)/uSp.x*uSp.y*K+(ax*(u+.12)*L+w*v*W+n*(abs(v)*.22*W-u*u*.16*L))*K;n=normalize(n+w*v*.35);}
- vec3 l=c*uTg.y;l+=sway(l,uTg.z);l+=vec3(sin(uT*5.3+ri*40.),cos(uT*6.1+ri*70.),sin(uT*4.7+ri*20.))*u*uLf.x*uWind*.10;
+ vec3 l=c*uTg.y;l=alW(l,uTr);l+=sway(l,uTg.z,uTr);l+=vec3(sin(uT*5.3+ri*40.),cos(uT*6.1+ri*70.),sin(uT*4.7+ri*20.))*u*uLf.x*uWind*.10;
  float cs=cos(uTr.w),sn=sin(uTr.w);vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;
  n=dot(n,no)<0.?-n:n;n=normalize(n*.62+no*.6);vN=vec3(cs*n.x+sn*n.z,n.y,-sn*n.x+cs*n.z);
  float rf=length(q/vec3(.34,.4,.34))/(uH*g);vU=vec2(u,v);vC=vec4(ri,smoothstep(.15,1.05,rf)*.62+.38,rn,fl);vTy=ty;

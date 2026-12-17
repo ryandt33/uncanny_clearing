@@ -297,3 +297,43 @@ Patterns that recur across chapters, and so belong in shared code:
 Styles are interpretation layers over the same physical render. They are continuous controls, and presets are points in that control space. Details are in [../look-research.md §6](../look-research.md).
 
 The physical render exposes separate **illumination** and **albedo** buffers, plus depth, normals, the sky-visibility value and a mass ID (crown, patch). Styles operate on those buffers. This is why the material model (§C) comes before styles.
+
+### F.1 As built (first version)
+
+The first version works on the tone-mapped image plus depth. It does not yet use the separate illumination and albedo buffers described above; that split is the next step. When every control is at 0, the style passes are skipped entirely, so Realism costs nothing.
+
+**Passes.** When the style is on, `final.fs` draws into `sty` instead of the canvas, and three passes follow:
+
+1. **`sst.fs`** (half resolution): the smoothed structure tensor of the colour gradients. It gives the edge orientation and anisotropy.
+2. **`kuw.fs`** (full resolution, only when Abstraction > 0): an anisotropic Kuwahara filter with 8 smooth sectors over an ellipse aligned with the structure.
+3. **`sty.fs`** (to the canvas): value massing, palette, lost-and-found edges, the transparent-pigment medium (Bousseau 2006 density model) and LIC brush streaks.
+
+**Controls.** Six continuous controls, eased so that a change is a smooth transition: Abstraction, Value massing, Edges, Palette, Paper and Brush strokes. Watercolour, Gouache and Oil sketch are presets in this space.
+
+**Costs at 7680×2160 (RTX 4090).**
+
+| Configuration | Added cost |
+| --- | --- |
+| All style layers except Kuwahara | ≈1.4 ms |
+| Kuwahara pass | ≈4 ms |
+
+**Cut paper (`pl.fs`, `pm.fs`, the paper block in `sty.fs`, palette in `paper.glsl`).**
+
+- **Sheets:** each sheet is the nearest of 21 construction-paper colours (Oklab, chroma weighted) to a smooth colour field.
+  - The field is built at 4 px (1080p) per texel.
+  - An edge-aware blur smooths it, weighted by depth with a capped penalty, so leafy edges against the sky blend.
+- **Matching:** before matching, the field is scaled toward a mid-grey mean, so a dusk scene is not all black paper.
+- **Cutting:** sheets are cut at full resolution.
+  - Edges get a piecewise-linear snip displacement, re-seeded at every stop-motion step.
+  - A sheet that is more than about 15% in front of its neighbour (in the blurred depth) gets a torn white rim and casts a shadow down and to the right.
+  - A lighter piece at the same depth casts a thin shadow.
+- **Stop motion:** the picture updates 12 times a second. Between steps every style pass but the last is skipped.
+- **Cost:** about +6.4 ms at native resolution.
+- **Lessons:**
+  - Blur taps placed on texel centres alias per-texel canopy holes into a checkerboard of rims. Keep taps off the centres.
+  - Matching sheets per pixel, without the smooth field, gives camouflage, not paper.
+
+**Lessons from the Kuwahara pass.**
+
+- It must keep its 8 sector sums in packed vec4 lanes. As arrays indexed in a loop, the sums compile to private memory under WGSL, and the pass cost 26 ms.
+- A half-resolution Kuwahara pass costs about 2 ms less but visibly softens oil-sketch edges, so it stays at full resolution.

@@ -1,5 +1,5 @@
 import { SHADERS } from './shaders';
-import { PROGRAMS, MAT, UN } from './programList';
+import { PROGRAMS, MAT, PAPER, UN } from './programList';
 
 // Every program is a preamble (common + scene, post or nothing) plus a vertex and fragment body.
 // Programs compile in parallel where the driver allows; finish() waits, checks and binds sampler units.
@@ -11,8 +11,8 @@ export function createPrograms(gl) {
   const mkp = (id, vs, fs, def = '', sc = 1) => {
     const p = gl.createProgram(),
       sh = [];
-    const hd = '#version 300 es\n' + def + src('common') + (sc === 2 ? src('post') : sc ? src('scene') : '');
-    const mt = sc === 1 && !/SHADOW|BAKE/.test(def) && MAT.includes(fs) ? src('mat') : '';
+    const hd = '#version 300 es\n' + def + src('common') + (sc === 2 ? src('post') : sc ? src('paper') + src('scene') : '');
+    const mt = sc === 1 && !/SHADOW|BAKE/.test(def) && MAT.includes(fs) ? src('mat') : PAPER.includes(fs) ? src('paper') : '';
     for (const [t, s] of [
       [gl.VERTEX_SHADER, vs ? hd + src(vs) : QV],
       [gl.FRAGMENT_SHADER, hd + mt + src(fs)],

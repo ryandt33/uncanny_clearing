@@ -6,7 +6,7 @@ import { buildSolid } from './world/solid';
 import { buildGroundMaps } from './world/groundMaps';
 import { trees, tree, rings0 } from './world/layout';
 import { ter } from './world/terrain';
-import { S, W, E, cam, cg } from './sim/state';
+import { S, W, E, cam, cg, ST, AL } from './sim/state';
 import { weather, env } from './sim/weather';
 import { createHelpers } from './gl/helpers';
 import { createPrograms } from './gl/programs';
@@ -155,6 +155,9 @@ export function boot() {
         set(o) {
           Object.assign(S, o.S || {});
           Object.assign(cam, o.cam || {});
+          for (const k in ST) ST[k] = 0;
+          Object.assign(ST, o.ST || {});
+          Object.assign(AL, { mode: 0, seed: 1 }, o.AL || {});
           weather(-1);
           env();
         },

@@ -82,8 +82,9 @@ void main(){vec2 u=gl_FragCoord.xy/uR;vec3 c;float h;
  else if(uK<8.5){// weathered granite boulder: broad smooth form, a fine mineral grain (feldspar, grey quartz, dark mica),
   // a few real fractures rather than a crack network, small pits, and scattered lichen rosettes (mostly grey-green)
   vec2 w=u+.05*(vec2(tf(u,4.,1.,5),tf(u,4.,5.,5))-.5);float a=tf(u,4.,11.,6),g=tf(u,24.,17.,4);
-  vec4 G=vcell(u,vec2(150.),23.);float gm=G.y;vec3 gc=gm<.55?mix(vec3(.40,.37,.33),vec3(.46,.38,.33),G.z):gm<.86?vec3(.27,.27,.27)*(.85+.3*G.z):vec3(.05,.05,.05);
-  vec3 base=mix(vec3(.25,.24,.22),vec3(.33,.32,.30),a);c=mix(gc,base,.45+.25*g); /* weathering blurs the grain into the stone's tone */
+  vec4 G=vcell(u,vec2(70.),23.);float gm=G.y;vec3 gc=gm<.55?mix(vec3(.40,.37,.33),vec3(.46,.38,.33),G.z):gm<.86?vec3(.27,.27,.27)*(.85+.3*G.z):vec3(.05,.05,.05);
+  vec3 base=mix(vec3(.16,.155,.145),vec3(.24,.235,.22),a);c=mix(gc*.75,base,.35+.2*g);
+  float stn=tf(u,8.,27.,4);c*=mix(.62,1.08,smoothstep(.3,.7,stn));c=mix(c,c*vec3(1.08,.98,.86),smoothstep(.6,.8,tf(u,5.,29.,4))*.6); /* weathering stains, some iron-warm */ /* weathering blurs the grain into the stone's tone */
   float fr=vor(w,vec2(3.),7.),fk=(1.-smoothstep(.0,.018,fr))*smoothstep(.55,.7,tf(w,6.,9.,3));
   float pt=smoothstep(.05,.0,vor(u,vec2(40.),13.)-.02)*smoothstep(.6,.8,tf(u,12.,15.,3));
   h=clamp(.5+.28*(a-.5)+.1*(g-.5)+.03*(G.x-.2)-.35*fk-.12*pt,0.,1.);c*=(1.-.5*fk)*(1.-.3*pt);

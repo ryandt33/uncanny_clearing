@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROGRAMS, MAT } from '../src/gl/programList.js';
+import { PROGRAMS, MAT, PAPER } from '../src/gl/programList.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SD = join(ROOT, 'src/gl/shaders');
@@ -141,8 +141,8 @@ function naga(glsl, kind, dir, name) {
 }
 
 function build(id, vs, fs, def, sc, canvas) {
-  const pre = rd('common') + (sc === 2 ? rd('post') : sc ? rd('scene') : '');
-  const mt = sc === 1 && !/SHADOW|BAKE/.test(def) && MAT.includes(fs) ? rd('mat') : '';
+  const pre = rd('common') + (sc === 2 ? rd('post') : sc ? rd('paper') + rd('scene') : '');
+  const mt = sc === 1 && !/SHADOW|BAKE/.test(def) && MAT.includes(fs) ? rd('mat') : PAPER.includes(fs) ? rd('paper') : '';
   def = '#define WGPU\n' + def; // lets a shader use what WebGL2 lacks (textureGather)
   let V = clean(def + pre + (vs ? rd(vs) : QV)),
     F = clean(def + pre + mt + rd(fs));
@@ -173,9 +173,10 @@ const dir = mkdtempSync(join(tmpdir(), 'wgsl-'));
 const out = {};
 let bad = 0;
 try {
-  for (const [id, vs, fs, def, sc] of [...PROGRAMS, ['final@cv', 0, 'final.fs', '', 0, 1]]) {
+  // canvas variants of the passes that can be the last one drawn (final, or the style layer after it)
+  for (const [id, vs, fs, def, sc] of [...PROGRAMS, ['final@cv', 0, 'final.fs', '', 0], ['sty@cv', 0, 'sty.fs', '', 2]]) {
     try {
-      const b = build(id, vs, fs, def, sc, id === 'final@cv');
+      const b = build(id, vs, fs, def, sc, id.endsWith('@cv'));
       const vw = naga(b.v.src, 'vert', dir, id),
         fw = naga(b.f.src, 'frag', dir, id);
       if (/@size|@align/.test(vw + fw)) throw Error(id + ': naga padded the uniform struct; layout would not match');

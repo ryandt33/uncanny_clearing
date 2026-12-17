@@ -11,11 +11,11 @@ void main(){uint s=hs(uint(gl_InstanceID)+hs(uint(uCh.x+4096)+hs(uint(uCh.y+4096
  vec4 hh=hmap(x);float ht=hh.r;float H=(tall?(.46+.50*r6)*(.75+.5*g2.b):(.11+.24*r6)*(.6+.7*m.x)*(.75+.6*smoothstep(.2,.8,g2.r+g2.a*.4)))*uGs.x*(1.-.25*can)*(.82+.45*g2.r);if(tus>0.&&!tall)H=(.26+.40*r6)*tus*uGs.x*(1.-.2*can);float sz=clamp((nb-float(gl_InstanceID))/(nb*.3),0.,1.);H*=ok*(.35+.65*sz);
  float sD=snowD(x,hh,can);
  if(H<.012||H*.92<sD||ht<WY+.03||dot(x,x)>2300.){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vK=vec3(0);return;}
- float t=aG.z,w=(tall?.0026:.0034)*(1.+.5*r6)*wm*sz;float a2=ang+1.57+(r6-.5);vec2 bd=vec2(cos(ang),sin(ang)),sd=vec2(cos(a2),sin(a2));
+ float t=aG.z,w=(tall?.0026:.0034)*(1.+.5*r6)*wm*sz*(1.+5.*uPap)*(1.+(uAlF.z-1.)*uAlA.x*r4)/* alien: ribbon blades; cut paper: fewer, wider blades, each a strip of paper */;float a2=ang+1.57+(r6-.5);vec2 bd=vec2(cos(ang),sin(ang)),sd=vec2(cos(a2),sin(a2));
  float bn=(.2+.8*r5)*(tall?.5:tus>0.?1.15:.85)*uGs.z;
  float gu=textureLod(uTx,vec3(x*.02-uWd*uT*.035,5.),2.).a;vec2 wd=uWd*(uWind*(.25+1.5*smoothstep(.35,.7,gu))*(.8+.25*sin(uT*3.1+r3*20.)));
  vec2 of=(bd*bn*.75+wd*.62)*H*pow(t,1.8);float dr=dot(of,of)/max(H,.01)*.5;
- vec3 p=vec3(x.x,ht-.015+H*t-min(dr,H*t*.6),x.y);float pf=1.-pow(t,1.6)*.85;if(tall&&r3>.45*m.x){pf=t<.5?.55:t<.7?.5:t<.95?1.6:.2;}p.xz+=of+sd*aG.y*w*pf;
+ vec3 p=vec3(x.x,ht-.015+H*t-min(dr,H*t*.6),x.y);float pf=1.-pow(t,1.6)*.85;if(tall&&r3>.45*m.x){pf=t<.5?.55:t<.7?.5:t<.95?1.6:.2;}p.xz+=of+sd*aG.y*w*pf;if(uAlA.x>.5){float tw=t*(1.2+1.8*r6)+r3*6.283+uT*(.06+.1*r5);p.xz+=vec2(cos(tw),sin(tw))*H*t*uAlB.w*(.6+.8*r4);p.y+=H*t*uAlC.x*(.4+.6*r4);}/* alien: corkscrew tendrils */
  vec3 fn=normalize(vec3(bd.x,.6,bd.y)-vec3(of.x,0,of.y)*.5);vN=normalize(mix(fn,vec3(0,1,0),.5)+vec3(sd.x,0,sd.y)*aG.y*.35);
  vP=p;float far=0.;
  float dry=tall?.75:clamp((r5*1.5-.65)+(m.y-.4)*.3+(g2.g-.45)*.8-(g2.r-.4)*.5+(tus>0.?(tus-.7)*1.2:0.),0.,1.);vK=vec3(g2.b,tall?1.:0.,fract(r3*11.));vC=vec4(t,dry,mix(.22+.78*t*t*1.1,.85,far)*(1.-.45*can),r3);gl_Position=uVP*vec4(p,1);}

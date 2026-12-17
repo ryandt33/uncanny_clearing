@@ -2,7 +2,8 @@ import { clamp, add, nrm } from '../core/math';
 import { WY, wetD, forestD, edgeR, ter } from '../world/terrain';
 import { SP } from '../world/species';
 import { trees, tree } from '../world/layout';
-import { S, W, cam, cg, YM, flags } from '../sim/state';
+import { S, W, cam, cg, YM, flags, ST, STYLES, AL } from '../sim/state';
+import { randomSeed } from '../sim/alien';
 import { advanceClock } from '../sim/clock';
 
 // The HUD and everything the visitor does: look, walk, zoom, plant, scrub time, change weather.
@@ -297,6 +298,37 @@ export function createControls(R) {
     S.wx = e.target.value;
     flags.fast = 3;
   };
+  // style: a preset sets every control; moving a control makes the style Custom. The renderer eases toward ST.
+  const sIn = [...document.querySelectorAll('#styd input')];
+  const sSet = (v) => {
+    for (const k in ST) ST[k] = 0;
+    Object.assign(ST, v);
+    sIn.forEach((i) => (i.value = ST[i.dataset.k]));
+  };
+  // alien world: a mode and a seed; Randomize draws a new seed (and picks Xeno if the world was Earth)
+  const alSet = () => {
+    AL.mode = +$('alM').value;
+    AL.seed = Math.max(1, Math.floor(+$('alSd').value) || 1);
+    flags.fast = 3;
+  };
+  $('alM').onchange = alSet;
+  $('alSd').onchange = alSet;
+  $('alRn').onclick = () => {
+    $('alSd').value = randomSeed();
+    if ($('alM').value === '0') $('alM').value = '2';
+    alSet();
+  };
+  $('sty').onchange = (e) => {
+    if (STYLES[e.target.value]) sSet(STYLES[e.target.value]);
+    else $('styd').open = true;
+  };
+  sIn.forEach(
+    (i) =>
+      (i.oninput = () => {
+        ST[i.dataset.k] = +i.value;
+        $('sty').value = 'custom';
+      }),
+  );
   rY.oninput = () => {
     S.T = Math.min(+rY.value, YM - 0.0005);
     flags.fast = 3;

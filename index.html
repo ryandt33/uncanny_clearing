@@ -70,6 +70,39 @@
           <option value="storm">Storm</option>
           <option value="fog">Mist</option>
         </select>
+        <select id="sty" aria-label="Style">
+          <option value="real" selected>Realism</option>
+          <option value="infrared">Infrared film</option>
+          <option value="oil">Oil sketch</option>
+          <option value="oilir">Oil sketch, infrared</option>
+          <optgroup label="More styles">
+            <option value="wood">Woodblock print</option>
+            <option value="charcoal">Charcoal</option>
+            <option value="paper">Cut paper</option>
+            <option value="mosaic">Paper mosaic</option>
+            <option value="water">Watercolour</option>
+            <option value="gouache">Gouache</option>
+          </optgroup>
+          <option value="custom">Custom style</option>
+        </select>
+        <span id="alw"><select id="alM" aria-label="Alien world"><option value="0" selected>Earth</option><option value="2">Xeno world</option><option value="1">Psychedelic world</option></select><input id="alSd" type="number" min="1" max="999999" value="1" aria-label="Alien seed" /><button id="alRn" type="button" title="New alien world">Randomize</button></span>
+        <details id="styd">
+          <summary>Style controls</summary>
+          <div class="sgrid">
+            <label>Abstraction<input data-k="ab" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label>Value massing<input data-k="vm" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label>Edges<input data-k="ed" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label>Palette<input data-k="pal" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label>Paper<input data-k="med" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label>Brush strokes<input data-k="stk" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label>Woodblock<input data-k="wb" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label>Charcoal<input data-k="chc" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label>Infrared<input data-k="ir" type="range" min="0" max="1" step="1" value="0" /></label>
+            <label>Paper pieces<input data-k="obj" type="range" min="0" max="1" step="1" value="0" /></label>
+            <label>Paper mosaic<input data-k="cut" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label>Stop motion<input data-k="stp" type="range" min="0" max="1" step="1" value="0" /></label>
+          </div>
+        </details>
       </div>
       <div class="glass bar">
         <div class="seg" role="group" aria-label="What dragging and clicking does">

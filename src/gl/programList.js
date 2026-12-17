@@ -25,13 +25,15 @@ export const PROGRAMS = (() => {
   for (const n of ['grass', 'flower', 'water', 'sky', 'part', 'imp', 'plant', 'shroom', 'pebble']) L.push([n, n + '.vs', n + '.fs', '', 1]);
   L.push(['impC', 'imp.vs', 'imp.fs', '#define CLIP\n', 1]);
   for (const n of ['down', 'up', 'final', 'shmm', 'svol']) L.push([n, 0, n + '.fs', '', 0]);
-  for (const n of ['gi', 'vol', 'comp', 'taa', 'meter', 'pyr']) L.push([n, 0, n + '.fs', '', 2]);
+  for (const n of ['gi', 'vol', 'comp', 'taa', 'meter', 'pyr', 'sst', 'kuw', 'pl', 'pm', 'sty']) L.push([n, 0, n + '.fs', '', 2]);
   return L;
 })();
 // fragment bodies that take the material helpers (normal maps, POM, GGX) unless drawn for shadow or bake
-export const MAT = ['tree.fs', 'leaf.fs', 'solid.fs', 'water.fs', 'shroom.fs', 'plant.fs', 'imp.fs', 'pebble.fs'];
+export const MAT = ['tree.fs', 'leaf.fs', 'solid.fs', 'water.fs', 'shroom.fs', 'plant.fs', 'imp.fs', 'pebble.fs', 'flower.fs'];
+// fragment bodies that take the cut-paper palette (paper.glsl)
+export const PAPER = ['sty.fs'];
 // texture unit for each sampler uniform
 export const UN = {
   uSkA: 0, uSkB: 1, uHt: 2, uM: 3, uCan: 4, uSh: 5, uTx: 6, uRf: 7, uA: 8, uB: 9, uC: 10,
-  uDp: 11, uN3: 12, uG2: 13, uIa: 14, uIb: 15, uLfT: 16, uNm: 17, uZp: 19, uCp: 20, uShM: 18, uShD: 21, uSV: 22, uDn: 23, uFl: 24, uScn: 25, uPd: 26,
+  uDp: 11, uN3: 12, uG2: 13, uIa: 14, uIb: 15, uLfT: 16, uNm: 17, uZp: 19, uCp: 20, uShM: 18, uShD: 21, uSV: 22, uDn: 23, uFl: 24, uScn: 25, uPd: 26, uPl: 27,
 };

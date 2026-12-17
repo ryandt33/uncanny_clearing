@@ -3,6 +3,7 @@ uniform ivec2 uCh;uniform vec4 uN,uPl; // uN: count, _, mesh (0 cards, 1 fern ge
 out vec3 vP,vN;out vec4 vC;flat out vec2 vK; // uPl: fern up, bronze, broadleaf up, _
 uniform float uDbg;
 void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vK=vec2(0);return;}int iid=uLst>.5?int(aI+.5):gl_InstanceID;uint s=hs(uint(iid)+4111u+hs(uint(uCh.x+4096)+hs(uint(uCh.y+4096))));vec2 x=(vec2(uCh)+vec2(RN,RN))*4.;float r3=RN,r4=RN,r5=RN,r6=RN;
+ if(uPap>.5&&fract(r3*17.3)>.3){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vK=vec2(0);return;}/* cut paper: a few ferns, each distinct */
  vec4 m=textureLod(uM,x/160.+.5,0.),g2=textureLod(uG2,x/160.+.5,0.);vec4 hh=hmap(x);float can=textureLod(uCan,x/160.+.5,0.).r;
  float shade=clamp(can*1.2+g2.a*0.,0.,1.);float pf=clamp(shade*1.1+smoothstep(.6,.95,g2.r)*.34-.12,0.,1.)*(1.-m.a)*step(WY+.05,hh.r);float pb=smoothstep(.35,.8,g2.r*.7+g2.b*.5)*.5*m.x;
  float ty=-1.;if(r3<pf*.85)ty=0.;else if(r3>1.-pb*.5)ty=r4<.6?1.:2.;float up=ty<.5?uPl.x:uPl.z;float fr=aG.x;

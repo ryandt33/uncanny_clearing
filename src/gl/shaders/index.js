@@ -5,6 +5,12 @@ import compFs from './comp.fs.glsl?raw';
 import dofFs from './dof.fs.glsl?raw';
 import downFs from './down.fs.glsl?raw';
 import finalFs from './final.fs.glsl?raw';
+import sstFs from './sst.fs.glsl?raw';
+import kuwFs from './kuw.fs.glsl?raw';
+import plFs from './pl.fs.glsl?raw';
+import pmFs from './pm.fs.glsl?raw';
+import paperG from './paper.glsl?raw';
+import styFs from './sty.fs.glsl?raw';
 import flowerFs from './flower.fs.glsl?raw';
 import flowerVs from './flower.vs.glsl?raw';
 import giFs from './gi.fs.glsl?raw';
@@ -53,6 +59,12 @@ export const SHADERS = {
   'dof.fs': dofFs,
   'down.fs': downFs,
   'final.fs': finalFs,
+  'sst.fs': sstFs,
+  'kuw.fs': kuwFs,
+  'pl.fs': plFs,
+  paper: paperG,
+  'pm.fs': pmFs,
+  'sty.fs': styFs,
   'flower.fs': flowerFs,
   'flower.vs': flowerVs,
   'gi.fs': giFs,

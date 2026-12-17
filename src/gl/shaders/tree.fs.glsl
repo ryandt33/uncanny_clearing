@@ -33,11 +33,11 @@ ps=mix(1.,pomSh(uv,uBk,uL*M,h0,dp,dx,dy),k);}
  float mk=texture(uTx,vec3(vP.xz*.35+vP.y*.4,5.)).a;float ms=smoothstep(.0,.22,(mk-.60)+.30*N.y-.045*vO.y+.10*uWet-.28*(t.a-.5)+.04)*smoothstep(.02,.08,vR);if(ms>.01){vec4 mt=texture(uTx,vec3(vU*2.3,9.)),mn=texture(uNm,vec3(vU*2.3,9.));vec3 q=vec3((mn.xy*2.-1.)*1.3,1.);alb=mix(alb,mt.rgb,ms);n=normalize(mix(n,normalize(M*q),ms*.8));cav=mix(cav,.5+.6*mn.a,ms);ro=mix(ro,.97,ms);}
  alb*=1.-.38*uWet;ro=mix(ro,.52,uWet*.7*(1.-ms*.5));
  // snow catches on ledges in clumps, never as a continuous stripe
- float cl=texture(uTx,vec3(vP.xz*1.7+vP.y*1.1,5.)).a;float sn=uSnow*smoothstep(.0,.16,N.y-.50+(cl-.5)*1.1+(t.a-.5)*.35+.2*(uSnow-.6));alb=mix(alb,vec3(.82,.86,.92),sn);ro=mix(ro,.85,sn);cav=mix(cav,1.,sn);
+ float cl=texture(uTx,vec3(vP.xz*1.7+vP.y*1.1,5.)).a;float sn=uSnow*smoothstep(.0,.16,N.y-.50+(cl-.5)*1.1+(t.a-.5)*.35+.2*(uSnow-.6));alb=mix(alb,SNW,sn);ro=mix(ro,.85,sn);cav=mix(cav,1.,sn);
  // crevices: light reaching the floor of a fissure is mostly blocked by its walls
  float cr=mix(1.,mix(.18,1.,smoothstep(.04,.62,h0))*mix(.75,1.,gm.a),big*(1.-sn));
  float ao=cav*cr*mix(.5,1.,smoothstep(0.,.5,vO.y))*(uSVon>.5?1.:1.-.45*smoothstep(1.5,4.,vO.y));float sh=shadow(vP,N,gl_FragCoord.xy)*cloudSh(vP.xz)*ps*smoothstep(-.05,.12,dot(N,uL));
  float nl=onD(n,v,uL,mix(.25,.55,big)*(1.-.6*uWet))*mix(1.,cr,.6);
- vec3 Am=ambP(vP,n);Am=mix(Am,vec3(lum(Am))*vec3(.97,1.,1.05),.55);vec3 c=alb*(uLE*nl*sh/PI+Am*ao)+uLE*sh*ggx(n,v,uL,ro,.03)*cav*cav*cr*(.12+.88*uWet)+envSP(vP,n,v,ro,.03)*ao*cav*(.012+.5*uWet);o=vec4(fogc(c,vP),1);
+ vec3 Am=ambP(vP,n);Am=mix(Am,vec3(lum(Am))*vec3(.97,1.,1.05),.55);vec3 c=alb*(uLE*nl*sh/PI+Am*ao)+uLE*sh*ggx(n,v,uL,ro,.03)*cav*cav*cr*(.12+.88*uWet)+envSP(vP,n,v,ro,.03)*ao*cav*(.012+.5*uWet);o=vec4(fogq(c,uBc,sh,vP,.37)/* paper: one flat bark colour, not its texture */,1);
 #endif
 }

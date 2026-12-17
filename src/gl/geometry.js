@@ -1,5 +1,5 @@
 import { TAU } from '../core/math';
-import { SP } from '../world/species';
+import { SP, floraKey } from '../world/species';
 import { growTree, buildShell } from '../world/growTree';
 import { impI, impE } from '../world/layout';
 
@@ -285,8 +285,10 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
     return m;
   }
   const pool = {};
+  // keyed by the flora too (species.js applyFlora), so an alien world grows its own trees and the meadow's are kept
   const mesh = (k, i) =>
-    pool[k + i] || (pool[k + i] = upload(growTree(1000 + i * 37 + k.length * 311 + k.charCodeAt(0), k), k));
+    pool[floraKey + k + i] ||
+    (pool[floraKey + k + i] = upload(growTree(1000 + i * 37 + k.length * 311 + k.charCodeAt(0), k), k));
   const nImp = impI.length / 8,
     nImpE = impE.length / 8,
     mkI = (A) =>

@@ -1,3 +1,4 @@
+const vec3 SNW=vec3(.90,.90,.89); /* fresh snow albedo, neutral: its blue comes from the sky (docs/design/materials/snow) */
 uniform mat4 uVP,uS0,uS1;uniform vec3 uCam,uL,uLE;uniform vec2 uWd;
 uniform float uSVon,uSVf;uniform vec3 uSVc;uniform sampler2D uSkA,uSkB,uHt,uM,uCan,uG2,uSV;uniform sampler2DShadow uSh;uniform sampler2DArray uTx;
 uniform float uSkM,uSnow,uWet,uFog,uT,uWind,uCov,uFlash,uClip,uSeason,uFrost,uYr,uShK;uniform vec3 uGr,uGr2;uniform vec2 uCO;
@@ -36,6 +37,64 @@ float shadow(vec3 p,vec3 n,vec2 fc){
 vec3 fogc(vec3 c,vec3 p){vec3 v=p-uCam;float d=length(v);v/=d;float m=max(dot(v,uL),0.);
  float h=exp(-max(p.y,0.)*.05);float f=1.-exp(-d*uFog*h-pow(d*uFog*.55,2.));
  vec3 s=skyL(normalize(vec3(v.x,.05+max(v.y,0.),v.z)),4.).rgb*.82+uLE*(.006*pow(m,5.)+.003)*(1.-uCov*.7)+uFlash*.3;return mix(c,s,clamp(f,0.,1.));}
+// cut-paper mode (docs/design README F.1): every piece (a leaf, a blade, a trunk) becomes one flat piece of construction
+// paper. The paper is chosen from the piece's own colour (its albedo) and its seed, never from how it is lit at this
+// instant, so a leaf moving in the wind keeps its paper; the seed shifts lightness so neighbouring pieces pick different
+// papers and stay distinct. Sun or shade only switches between the lit and the shade tone of that choice, so form
+// survives. The result is a display colour, which comp.fs and final.fs pass through untouched in this mode.
+uniform float uPap,uPx;
+vec3 paperOf(vec3 a,float sh,float s){vec3 d=pow(clamp(a*2.4,0.,1.),vec3(.4545));d=max(lum(d)+(d-lum(d))*1.6,vec3(0));/* paper is bolder than nature: autumn leaves go gold, orange and red, not brown */
+ d*=(.9+.2*fract(s*7.13+.21))/* small: neighbours often share a paper and read as clumps */*mix(.6,1.,smoothstep(.3,.7,sh));return pp(pmatch(d));}
+// infrared film (false colour, as colour-infrared film records it): near infrared shows as red, red as green, green
+// as blue. Living leaves reflect near infrared strongly (about half; the leaf's cells scatter it), so foliage glows
+// red and pink; dry plants, soil and bark reflect it moderately; water and blue sky hardly at all, so they go dark.
+// The near-infrared albedo is estimated from the visible one (green over red and blue = chlorophyll), and the
+// lighting is kept as it was (the colour over the albedo), so sun, shade, fog and tone mapping stay physical.
+uniform float uIr;
+// Turning leaves keep most of their infrared (the cells are intact while the pigments change), so warm, saturated
+// albedos read high too, and autumn foliage prints yellow-orange, as on the film.
+vec3 irOf(vec3 c,vec3 a){float la=max(lum(a),1e-4),veg=max(smoothstep(.0,.3,(a.g-max(a.r,a.b))/la),.8*smoothstep(.25,.7,(a.r-a.b)/la)),nir=mix(min(la*1.4+.05,.9),.55,veg);return vec3(nir,a.r,a.g)*(lum(c)/la);}
+// alien world (src/sim/alien.js draws these from a seed): uAlA on, global hue turn (applied in final), chroma, patch swing;
+// uAlB patch frequency, tree twist, bulge, grass spiral; uAlC grass stretch, floating share, float height, mushroom scale;
+// uAlD planet; uAlE planet hue, liquid hue, glowing share, glow hue; uAlF crown stretch, boulder scale, grass width, flower scale
+uniform vec4 uAlA,uAlB,uAlC,uAlD,uAlE,uAlF,uXe;
+// each region of the land takes its own hue turn, so neighbouring patches disagree; a few specimens glow
+vec3 alienOf(vec3 c,vec3 p,float s){float f=uAlB.x,ph=uAlA.y*3.;
+ float a=uAlA.w*(.6*sin(p.x*f+1.7*sin(p.z*f*.7+ph))+.4*sin(p.z*f*1.3-p.x*f*.5+ph*.5))+.5*(fract(s*3.7)-.5);c=hrot(c,a,uAlA.z);
+ float gl=step(fract(s*91.7+uAlA.y),uAlE.z);return c+gl*hrot(vec3(.25,.9,.5),uAlE.w+fract(s*7.1)*1.5,1.3)*(.55+.45*sin(uT*1.7+s*31.))*.3/max(uPx,1e-4);}
+// trees: twisted about the trunk with height, and bulging along it (static: moving geometry without motion vectors smears under TAA) (tree.vs and every leaf.vs placement)
+vec3 alW(vec3 l,vec4 tr){if(uAlA.x<.5)return l;float h=max(l.y,0.),sd=fract(tr.x*.37+tr.z*.71);float a=h*uAlB.y*(.6+.8*sd),cs=cos(a),sn=sin(a);
+ l.xz=mat2(cs,sn,-sn,cs)*l.xz*(1.+uAlB.z*sin(h*(1.+sd)+sd*6.)*smoothstep(0.,1.5,h));l.y*=1.+.3*sd*uAlB.z;
+ /* the crown above the trunk squashed into a parasol or drawn up into a spire (volume kept), each tree its own amount */
+ float k=pow(uAlF.x,.5+sd),y0=1.4;if(l.y>y0){l.y=y0+(l.y-y0)*k;l.xz/=sqrt(k);}return l;}
+// Xeno world: living leaves carry another pigment (uXe: on, hue turn from chlorophyll green, chroma, lightness). Only
+// what reads as green albedo is turned, by one fixed angle, so the plants keep their own variety among themselves;
+// dry grass, bark, soil and stone are untouched
+vec3 xenoOf(vec3 c,vec3 a){float la=max(lum(a),1e-4),veg=smoothstep(.02,.22,(a.g-max(a.r,a.b))/la);return mix(c,hrot(c,uXe.y,uXe.z)*uXe.w,veg);}
+vec3 fogq(vec3 c,vec3 a,float sh,vec3 p,float s){if(uPap>.5)return paperOf(a,sh,s);if(uAlA.x>.5)c=alienOf(c,p,s);if(uXe.x>.5)c=xenoOf(c,a);return fogc(uIr>.5?irOf(c,a):c,p);}
+/* the sky: from its exposed colour, but only among sky papers (navy, blues, white, greys, an orange for sunset),
+   so a dusk sky never picks purple or brown */
+vec3 skyPaper(vec3 c){vec3 d=c*uPx;d=d/(1.+.6*d);vec3 k=okl(pow(max(d,vec3(0)),vec3(.4545)));int bi=0;float bd=1e9;
+ for(int j=0;j<7;j++){int i=j==0?20:j==1?0:j==2?1:j==3?2:j==4?3:j==5?13:17;vec3 e=k-okl(pp(i));e.yz*=1.5;float q=dot(e,e);if(q<bd){bd=q;bi=i;}}return pp(bi);}
+/* for what has no albedo of its own (the sky): from the exposed colour */
+vec3 fogp(vec3 c,vec3 p,float s){if(uPap<.5)return fogc(c,p);vec3 d=c*uPx;d=d/(1.+.6*d);d=pow(max(d,vec3(0)),vec3(.4545));return pp(pmatch(d));}
 // wind moves trunks, branches and leaves with the same field so nothing detaches
-vec3 sway(vec3 l,float ph){float h=max(l.y,0.),r=length(l.xz);float g=.55+.45*sin(uT*.7+ph)+.35*sin(uT*1.9+ph*2.3);
- vec3 d=vec3(uWd.x,0,uWd.y)*g*uWind*h*h*.0016;d+=vec3(sin(uT*1.7+l.x*.8+ph),.7*sin(uT*2.1+l.z*.9+ph),cos(uT*1.5+l.y*.7))*uWind*.011*r*min(h,1.);return d;}
+// tree motion in wind, in the tree's local frame (l, metres; tr = world position and yaw). Hierarchical, as a tree moves:
+// the trunk bends downwind with height^2 (nearly length-preserving) and sways slowly at its own frequency; major limbs move
+// as units (phase set by crown sector, not by vertex position, so nothing ripples along a branch), bobbing mostly
+// vertically with amplitude growing along their length; twigs jitter faster on top. All driven by the same travelling
+// gust field as the grass, sampled at each vertex's world position, so a gust crosses the meadow and then the crown.
+vec3 sway(vec3 l,float ph,vec4 tr){float h=max(l.y,0.),r=length(l.xz),cs=cos(tr.w),sn=sin(tr.w);
+ vec2 wl=vec2(cs*uWd.x-sn*uWd.y,sn*uWd.x+cs*uWd.y);/* the world wind direction in this tree's frame */
+ vec2 wp=tr.xz+vec2(cs*l.x+sn*l.z,-sn*l.x+cs*l.z);float gu=smoothstep(.3,.75,textureLod(uTx,vec3(wp*.02-uWd*uT*.035,5.),2.).a);
+ float G=uWind*(.35+.9*gu);
+ /* trunk: mean bend plus a slow natural sway (~0.3 Hz) whose size follows the gust */
+ float tb=(.6+.4*sin(uT*1.9+ph)*gu+.25*sin(uT*3.1+ph*1.7))*G*h*h*.0018;
+ vec3 d=vec3(wl.x,0,wl.y)*tb+vec3(-wl.y,0,wl.x)*sin(uT*1.4+ph*2.1)*G*h*h*.00025;d.y-=dot(d.xz,d.xz)/max(2.*h,1.);
+ /* limbs: phase from crown sector and height band (smooth over a limb), amplitude ~ reach^1.5 */
+ float an=atan(l.z,l.x),lp=ph+sin(an*2.+ph)*1.6+sin(an*5.+ph*3.)*.8+l.y*.18,lr=pow(max(r-.4,0.),1.5);
+ float bo=sin(uT*(4.6+.6*sin(ph))+lp)+.45*sin(uT*7.3+lp*1.9);
+ d+=(vec3(0,1,0)+vec3(wl.x,0,wl.y)*.45)*bo*G*gu*lr*.006+vec3(wl.x,0,wl.y)*G*lr*.004;
+ /* twigs: small, faster, finer-scale */
+ float tw=r*smoothstep(1.,3.,r);d+=vec3(sin(uT*11.+l.x*3.1+lp),sin(uT*9.7+l.z*2.7+lp)*.6,cos(uT*10.3+l.y*2.9+lp))*G*(.3+gu)*tw*.0035;
+ return d;}

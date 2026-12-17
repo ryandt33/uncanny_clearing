@@ -3,7 +3,9 @@ import { TEST, COARSE, LOWSKY } from '../core/flags';
 import { WY, PC, BROOK, HS, pondD, forestD, edgeR, pl, ter } from '../world/terrain';
 import { SP } from '../world/species';
 import { trees, far, IK, rings0 } from '../world/layout';
-import { S, W, E, cam, flags } from '../sim/state';
+import { S, W, E, cam, flags, ST } from '../sim/state';
+import { alienParams, xeno, xenoFlora } from '../sim/alien';
+import { applyFlora } from '../world/species';
 import { grow, leafState } from '../sim/growth';
 import { svDensity, svAt, SV } from './skyvis';
 import { FLOW } from '../world/flow';
@@ -190,6 +192,15 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     o.cmp = T(w, h);
     o.h = [T(w, h), T(w, h)];
     o.lens = T(w, h);
+    o.sty = T(w, h); // style layer: the tone-mapped image, before interpretation (sty.fs)
+    o.sst = T(Math.max(2, w >> 1), Math.max(2, h >> 1)); // its structure tensor (sst.fs)
+    o.kuw = T(w, h); // its painted masses (kuw.fs)
+    {
+      // cut paper: a colour field at 4 px (1080p) per texel (pl.fs), then blurred within objects (pm.fs)
+      const k = 4 * Math.max(h, 1) / 1080, pw = Math.max(2, Math.round(w / k)), ph = Math.max(2, Math.round(h / k));
+      o.pId = T(pw, ph);
+      o.pMj = T(pw, ph);
+    }
     o.gi = T(Math.max(2, w >> 1), Math.max(2, h >> 1));
     o.vol = T(Math.max(2, w >> 1), Math.max(2, h >> 1));
     {
@@ -379,6 +390,10 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     v3('uCam', eye);
     v3('uL', E.L);
     v3('uLE', E.LE);
+    f('uPap', STc.obj > 0.5 && !DB('noStyle') ? 1 : 0); // cut-paper pieces (scene.glsl fogp)
+    f('uPx', pX);
+    f('uIr', STc.ir > 0.5 && !DB('noStyle') ? 1 : 0); // infrared film (scene.glsl irOf)
+    alienParams().forEach((v, i) => { const l = u(i < 6 ? 'uAl' + 'ABCDEF'[i] : 'uXe'); if (l) gl.uniform4fv(l, v); }); // alien world (sim/alien.js)
     if (u('uWd')) gl.uniform2f(u('uWd'), 0.86, -0.51);
     if (u('uCO')) gl.uniform2f(u('uCO'), S.t * 0.0032, S.t * -0.0016);
     f('uSkM', skM);
@@ -562,8 +577,9 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
         gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, 0);
         // young trees carry few leaves per shoot: retire the same random leaves the autumn drop would, so they fill in smoothly with age
-        gl.uniform4f(u('uLf'), q.L, q.W, ls.amt * (q.ever ? 1 : lerp(0.07, 1, ss(0.1, 0.75, g))), ls.aut);
-        gl.uniform4f(u('uSp'), nL, q.twig / lk, 1, q.ty);
+        const pS = STc.obj > 0.5 && !DB('noStyle') ? 2 : 1; // cut paper: bigger leaves, each a readable piece
+        gl.uniform4f(u('uLf'), q.L * pS, q.W * pS, (ls.amt * (q.ever ? 1 : lerp(0.07, 1, ss(0.1, 0.75, g)))) / (pS > 1 ? pS * pS * 10 : 1), ls.aut); // fewer than they are bigger: an open crown of distinct pieces
+        gl.uniform4f(u('uSp'), nL, q.twig / lk, pS, q.ty);
         gl.uniform2f(u('uBl'), ls.bl, 0);
         gl.uniform1f(u('uLife'), q.life);
         gl.uniform1f(u('uH'), q.H);
@@ -661,7 +677,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     );
     if (!sh) {
       gl.uniform1f(u('uLit'), Math.max(ss(0.56, 0.68, s), 1 - ss(0.05, 0.22, s)));
-      gl.uniform3fv(u('uLc'), mix3([0.3, 0.155, 0.05], [0.13, 0.085, 0.05], s > 0.5 ? ss(0.72, 0.9, s) : 1));
+      gl.uniform3fv(u('uLc'), mix3([0.2, 0.108, 0.042], [0.105, 0.072, 0.045], s > 0.5 ? ss(0.72, 0.9, s) : 1));
     }
     gl.bindVertexArray(vSolid);
     if (sh) gl.drawElements(gl.TRIANGLES, nSolid - solid.nt, gl.UNSIGNED_INT, solid.nt * 4);
@@ -721,7 +737,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     for (const [d, i, j, x, z] of list) {
       // instances needed by the chunk's nearest blade; each blade then thins itself by its own distance (grass.vs)
       const dd = Math.max(d - 3.8, 0),
-        mul = ql * den * (forestD(x, z) > 6 ? 0.35 : 1),
+        mul = ql * den * (forestD(x, z) > 6 ? 0.35 : 1) * (STc.obj > 0.5 && !DB('noStyle') ? 0.035 : 1), // cut paper: fewer, wider blades
         n = clamp(3800 * Math.pow(7 / Math.max(dd, 7), 1.05), 380, 3800) * mul,
         m = dd < 16 ? gA : dd < 34 ? gB : gC;
       if (m !== cur) {
@@ -953,6 +969,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     impZ = [];
   function bakeWood() {
     if (window.__nobake) return;
+    impZ.length = 0;
     const f = gl.createFramebuffer(),
       r = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, r);
@@ -1196,6 +1213,12 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.uniform1f(u('uFl'), W.fl * 0.6);
     gl.uniform1f(u('uHz'), 1 + 4 * q.fog);
     gl.uniform1f(u('uMorph'), q.t * 0.004);
+    {
+      const X = xeno();
+      gl.uniform3fv(u('uBR'), X.br);
+      gl.uniform3fv(u('uBO'), X.bo);
+      gl.uniform3fv(u('uStar'), X.star);
+    }
     gl.uniform1i(u('uSt'), LOWSKY ? 44 : 56);
     bt(12, tN3, gl.TEXTURE_3D);
     gl.bindVertexArray(VA0);
@@ -1260,6 +1283,9 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.bindVertexArray(VA0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
+  const STc = Object.fromEntries(Object.keys(ST).map((k) => [k, 0])); // style controls as drawn (eased toward ST)
+  let pX = 1; // last frame's exposure, for the cut-paper pieces
+  let stK = -1; // stop-motion: the current step
   let PRO = {};
   // Per-pass GPU timing (dev): set window.__gpuprof = 1, read R.gpu for smoothed ms per pass.
   const TQ = gl.getExtension('EXT_disjoint_timer_query_webgl2'),
@@ -1296,6 +1322,13 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gpuMark(n);
   };
   function render() {
+    // an alien world's own tree species (sim/alien.js xenoFlora): regrow lazily (the mesh pool is keyed by flora) and
+    // re-bake the distant impostors from the new trees
+    if (applyFlora(xenoFlora())) {
+      for (const t of trees) t.mesh = null;
+      for (const t of far) t.mesh = null;
+      bakeWood();
+    }
     fr++;
     drawn = 0;
     PRO = {};
@@ -1442,6 +1475,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       svCam += (m - svCam) * (TEST && !window.__live ? 1 : 0.25);
     }
     const E0 = E.exp * ad * Math.pow(clamp(svCam / 0.5, 0.08, 1), -(window.__svx ?? 0.45));
+    pX = E0;
     bt(11, tg.dep);
     bt(8, tg.col.t);
     const GP = !window.__noPyr;
@@ -1479,7 +1513,9 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.uniformMatrix4fv(u('uS0'), false, S0);
       gl.uniformMatrix4fv(u('uS1'), false, S1);
       gl.uniform3fv(u('uL'), E.L);
-      gl.uniform1f(u('uDen'), 0.0018 + 0.032 * W.fog + 0.006 * W.rain);
+      // background aerosol by season: cold winter air is dry and clean, late summer air is humid and hazy
+      const sz = E.season, wn = Math.max(ss(0.74, 0.86, sz), 1 - ss(0.08, 0.2, sz));
+      gl.uniform1f(u('uDen'), 0.0018 * (1 - (window.__aer ?? 0.75) * wn) + 0.032 * W.fog + 0.006 * W.rain);
       gl.uniform1f(u('uMist'), W.fog);
       gl.uniform1f(u('uCov'), W.cov);
       gl.uniform2f(u('uCO'), S.t * 0.0032, S.t * -0.0016);
@@ -1489,8 +1525,9 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     bt(10, tg.vol.t);
     if (!DB('noComp')) quad(PG.comp, tg.cmp, (u) => {
       pu(u);
-      gl.uniform3fv(u('uLE'), E.LE);
-      gl.uniform1f(u('uGI'), S_gi);
+      const pap = STc.obj > 0.5 && !DB('noStyle'); // paper pieces are display colours: no GI, no air light
+      gl.uniform3fv(u('uLE'), pap ? [0, 0, 0] : E.LE);
+      gl.uniform1f(u('uGI'), pap ? 0 : S_gi);
       gl.uniform1f(u('uFd'), 0.016 + 0.06 * W.fog);
     });
     const nh = 1 - hi;
@@ -1499,6 +1536,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     if (!DB('noTaa')) quad(PG.taa, tg.h[nh], (u) => {
       pu(u);
       gl.uniform1f(u('uExp'), E0);
+      bt(10, tg.dn[3].t);
+      gl.uniform1f(u('uLT'), DB('noBloom') ? 0 : (window.__lt ?? 0.35));
       gl.uniformMatrix4fv(u('uPV'), false, PVP || C.VN);
       gl.uniform1f(u('uMixK'), hist ? Math.max(1 / (hist + 1), TEST && !window.__live && !window.__bench ? 0.04 : 0.12) : 1);
     });
@@ -1572,9 +1611,30 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }
     bt(8, src0.t);
     bt(9, hb.t);
-    if (!DB('noFinal')) quad(PG.final, null, (u) => {
+    // style layer: ease toward the chosen point in style space (a smooth change, never a switch), then skip both
+    // passes entirely while the image is physical
+    let sOn = 0;
+    for (const k in ST) {
+      STc[k] += (ST[k] - STc[k]) * (TEST && !window.__live ? 1 : 0.06);
+      if (Math.abs(STc[k] - ST[k]) < 1e-3) STc[k] = ST[k];
+      if (k !== 'ir') sOn = Math.max(sOn, STc[k]); // infrared lives in the scene shaders, not the style passes
+    }
+    sOn = sOn > 0.003 && !DB('noStyle');
+    // stop motion: the styled picture changes only 12 times a second (the world underneath runs smoothly); between
+    // steps every style input is held, so only the last pass draws
+    let hold = false;
+    if (sOn && STc.stp > 0.5 && !TEST) {
+      const k = Math.floor(performance.now() / 83.3);
+      hold = k === stK;
+      stK = k;
+    }
+    if (!DB('noFinal') && !hold) quad(PG.final, sOn ? tg.sty : null, (u) => {
       gl.uniform1f(u('uExp'), E0);
+      bt(10, tg.dn[3].t);
+      gl.uniform1f(u('uLT'), DB('noBloom') ? 0 : (window.__lt ?? 0.35));
       gl.uniform1f(u('uFr'), TEST ? 1 : fr);
+      gl.uniform1f(u('uPap'), STc.obj > 0.5 && !DB('noStyle') ? 1 : 0); // paper pieces: display colours already
+      gl.uniform4fv(u('uAlA'), alienParams()[0]); // alien world: global hue turn
       gl.uniform1f(u('uSh2'), 1.8 + 2 * (1 - rs)); // light sharpening to offset TAA softness
       gl.uniform1f(u('uZone'), DB('zone') ? 1 : 0); // calibration: Adams zone false colour (docs/design C)
       // AgX over 10.5 stops instead of its stock 16.5: the stock range left the darkest 1% of a sunny frame at 0.21 and read as haze
@@ -1583,6 +1643,36 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       const w = ss(0.35, 0.05, E.sun[1]) * (1 - E.night);
       gl.uniform3f(u('uTn'), 1 + 0.05 * w - 0.05 * E.night, 1, 1 - 0.06 * w + 0.14 * E.night);
     });
+    if (sOn) {
+      const sc = Math.max(cv.height, 1) / 1080;
+      if (!hold) {
+        bt(8, tg.sty.t);
+        quad(PG.sst, tg.sst, () => {});
+        bt(8, tg.sty.t);
+        bt(9, tg.sst.t);
+        if (STc.ab > 0.005) quad(PG.kuw, tg.kuw, (u) => gl.uniform2f(u('uK'), STc.ab, sc));
+        if (STc.cut > 0.005) {
+          bt(8, STc.ab > 0.005 ? tg.kuw.t : tg.sty.t);
+          bt(11, tg.dep);
+          quad(PG.pl, tg.pId, (u) => pu(u));
+          bt(8, tg.pId.t);
+          quad(PG.pm, tg.pMj, (u) => gl.uniform4f(u('uP'), 1.6, 0, 0, 0)); // off texel centres, so taps filter
+        }
+      }
+      bt(8, tg.sty.t);
+      bt(9, tg.sst.t);
+      bt(10, tg.kuw.t);
+      bt(11, tg.dep);
+      bt(27, tg.pMj.t);
+      quad(PG.sty, null, (u) => {
+        pu(u);
+        gl.uniform4f(u('uS3'), STc.wb, STc.chc, W.rain, W.snow);
+        gl.uniform4f(u('uS4'), TEST ? 3 : performance.now() / 1000, 0, 0, 0);
+        gl.uniform4f(u('uS2'), STc.cut, TEST || STc.stp <= 0.5 ? 1 : stK % 251, STc.obj, STc.stp > 0.5 ? 1 : 0);
+        gl.uniform4f(u('uS0'), STc.ab, STc.vm, STc.ed, STc.pal);
+        gl.uniform4f(u('uS1'), STc.med, STc.stk, sc, TEST ? 1 : fr % 64);
+      });
+    }
     mark('bloom+final');
     gpuMark('end');
     if (gl.isGPU) gl.flush();

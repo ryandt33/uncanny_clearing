@@ -18,4 +18,4 @@ void main(){int k=gl_InstanceID/30,i=gl_InstanceID-k*30;vec4 S=uSt[k];float r1=h
  else if(pt==1){float th=t*1.75;float rr=CAPR(t),hh=CAPH(t);float wv=am?1.+.025*sin(an*3.+r1*30.)*t:1.;p=vec3(d.x*rr*sz*wv,hg+hh*sz*.75-.05*sz,d.y*rr*sz*wv);n=normalize(vec3(d.x*sin(th),(cos(th)+.15)/max(fl,.3),d.y*sin(th)));vC=vec4(ty,t,an,r4);}
  else if(pt==2){float sr=SR(1.);float r=mix(sr,rimR*.985,t);float y=mix(hg-.04*sz,rimY+.004*sz,t)+sz*.10*fl*sin(PI*t)*.5;p=vec3(d.x*r,y,d.y*r);n=normalize(vec3(d.x*.15,-1.,d.y*.15));vC=vec4(ty,2.+t,an,r4);}
  else{float yt=.8*hg,sr=SR(.8)*1.02;float r=sr*(1.+.7*t)*(1.+.09*sin(an*6.+r1*9.)*t);float y=yt-t*.13*hg-t*t*.04*hg;p=vec3(d.x*r,y,d.y*r);n=normalize(vec3(d.x,.55,d.y));vC=vec4(ty,4.+t,an,r4);}
- vec2 ln=(vec2(r3,r4)-.5)*.5;p.xz+=ln*p.y;p.y+=hmap(x).r-.01;p.xz+=x;vP=p;vN=n;gl_Position=uVP*vec4(p,1);}
+ p*=1.+uAlA.x*uAlC.w*pow(r4,2.5);/* alien: a few giants */vec2 ln=(vec2(r3,r4)-.5)*.5;p.xz+=ln*p.y;p.y+=hmap(x).r-.01;p.xz+=x;vP=p;vN=n;gl_Position=uVP*vec4(p,1);}

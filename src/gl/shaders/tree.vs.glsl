@@ -13,5 +13,6 @@ void main(){float g=uTg.x;float f=clamp((g-aT.w)/max(aT.x-aT.w,1e-4),0.,1.);vec3
  // under a shell, the plain trunk tucks just inside it so the two never fight for depth
  if(aN.w>.5&&uShl.x>0.)r*=1.-.05*(1.-smoothstep(uShl.x-.6,uShl.x-.05,c.y));
 #endif
- vec3 l=(c+n*r)*uTg.y;l+=sway(l,uTg.z);float cs=cos(uTr.w),sn=sin(uTr.w);
+ if(uPap>.5)r*=smoothstep(.010,.024,r*uTg.y);/* cut paper: only the bigger limbs, as a hand would cut them; the thin ones taper to nothing (in the vertex shader, so early depth stays on) */
+ vec3 l=alW((c+n*r)*uTg.y,uTr);l+=sway(l,uTg.z,uTr);float cs=cos(uTr.w),sn=sin(uTr.w);
  vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;vN=vec3(cs*n.x+sn*n.z,n.y,-sn*n.x+cs*n.z);vU=aU;vR=r*uTg.y;vO=l;gl_Position=uVP*vec4(vP,1);}

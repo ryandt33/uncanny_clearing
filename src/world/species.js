@@ -251,3 +251,27 @@ export const SP = {
     ever: 1,
   },
 };
+
+// ===== alien flora (sim/alien.js xenoFlora): the species table rewritten in place from new archetypes, or restored.
+// Only growth and leaf-form parameters change; names, leaf mesh (nl, ty) and bark stay, so every renderer path works.
+const XF = ['H', 'R', 'clr', 'ap', 'prof', 'trop', 'att', 'L', 'W', 'drp', 'hz', 'fa'],
+  ORIG = Object.fromEntries(Object.entries(SP).map(([k, s]) => [k, Object.fromEntries(XF.map((f) => [f, s[f]]))]));
+export let floraKey = '';
+export function applyFlora(F) {
+  const nk = F ? F.key : '';
+  if (nk === floraKey) return false;
+  for (const k in SP) {
+    const s = SP[k],
+      o = ORIG[k];
+    Object.assign(s, o);
+    const a = F && F.A[F.map[k] ?? 0];
+    if (!a) continue;
+    // shrubs stay shrubs (under 4 m) and trees stay trees, so the layout's spacing and the renderer's size classes hold
+    s.H = o.H < 4 ? Math.min(o.H * a.hs, 3.6) : Math.max(o.H * a.hs, 4.5);
+    Object.assign(s, { R: a.R, clr: a.clr, ap: a.ap, prof: a.prof, trop: a.trop, att: a.att, drp: a.drp, hz: a.hz, fa: a.fa });
+    if (s.ty === 4) s.L = o.L * (0.5 + a.L * 3); // needles: length only
+    else Object.assign(s, { L: a.L, W: a.W });
+  }
+  floraKey = nk;
+  return true;
+}

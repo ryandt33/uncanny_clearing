@@ -155,7 +155,10 @@ export function growTree(sd, k) {
           rn = run[j] + 1;
         } else {
           d = nrm(add(add(add(va, rdir(), 0.18), pd, ext ? 0.8 : 0.35), [0, 1, 0], s.trop));
-          const cm = ext ? 0.9 : 0.5,
+          // habit (alien flora; both off for the meadow's own species): limbs drawn toward the horizontal, and the
+          // widest angle a new fork may open from its parent
+          if (s.hz) d = nrm([d[0], d[1] * (1 - s.hz), d[2]]);
+          const cm = ext ? 0.9 : (s.fa ?? 0.5),
             cd = dot(d, pd);
           if (cd < cm) d = nrm(add(mul(pd, cm), nrm(sub(d, mul(pd, cd))), Math.sqrt(1 - cm * cm)));
           rn = 0;

@@ -8,6 +8,6 @@ export function createProgramsGPU(gl) {
     const p = gl._program(id, WGSL[id]);
     PG[id] = { p, u: p.loc };
   }
-  PG.final.p.cv = PG['final@cv'].p;
+  for (const id of ['final', 'sty']) PG[id].p.cv = PG[id + '@cv'].p;
   return { PG, finish: () => gl._check() };
 }

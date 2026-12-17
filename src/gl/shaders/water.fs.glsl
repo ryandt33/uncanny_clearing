@@ -31,6 +31,9 @@ void main(){float gd=hmap(vP.xz).r;float dep=WY-gd;if(dep<-.02)discard;const flo
  float pth=pl+bd;/* humic pond: blue absorbed hardest, red least (Kd ~1.2/1.8/4 per m): the bed shows only at the margin; light reaching it went down through the water too */vec3 T3=exp(-pth*vec3(1.2,1.8,4.));
  vec3 body=vec3(.036,.036,.016)*(ambP(vP,vec3(0,1,0))+uLE*max(uL.y,0.)*sh*.35/PI);/* olive-brown in-scatter, lit by the shared sky and sun */
  vec3 col=rf*F+uLE*ggx(n,v,uL,mix(.03,.11+.04*uWind,max(g*(1.-.6*fw.a),clamp(spd*1.5+fw.b*.4,0.,1.)*fw.a)),.02)*sh*(1.-ice)+(bl*T3+body*(1.-T3))*(1.-F);float a=1.;
- if(ice>0.){float sc=smoothstep(.15,.55,uSnow*1.15-texture(uTx,vec3(vP.xz*vec2(.05,.11)+.2,5.)).a*.95+.1*tx.a);vec3 al=mix(vec3(.30,.38,.42)*(.6+.6*tx.a),vec3(.8,.85,.93),sc);vec3 ic=al*(uLE*max(uL.y,0.)*sh/PI+ambP(vP,vec3(0,1,0)))+rf*F*(1.-sc);col=mix(col,ic,ice);a=mix(a,.96,ice);}
+ if(ice>0.){float sc=smoothstep(.15,.55,uSnow*1.15-texture(uTx,vec3(vP.xz*vec2(.05,.11)+.2,5.)).a*.95+.1*tx.a);vec3 al=mix(vec3(.30,.38,.42)*(.6+.6*tx.a),SNW,sc);vec3 ic=al*(uLE*max(uL.y,0.)*sh/PI+ambP(vP,vec3(0,1,0)))+rf*F*(1.-sc);col=mix(col,ic,ice);a=mix(a,.96,ice);}
 
- float edg=smoothstep(-.02,.02,dep);vec3 f=fogc(col,vP);o=vec4(f,a*edg);}
+ float edg=smoothstep(-.02,.02,dep);if(uAlA.x>.5)col=hrot(col,uAlE.y,1.5);/* alien: the liquid is its own colour */vec3 f=fogc(uIr>.5?mix(vec3(.10,.16,.34)*lum(col)*1.2,col,ice):col,vP);/* infrared: open water absorbs it and goes dark; ice and snow reflect it and stay pale */o=vec4(f,a*edg);
+ /* cut paper: the pond is interleaved strips of blue paper, wavy and overlapping, flowing steadily, with no water effects */
+ if(uPap>.5){float w=vP.z*2.6+.35*sin(vP.x*1.7+1.3)+.2*sin(vP.x*4.1+vP.z*.7)-uT*.25;/* the strips keep their shape and flow steadily across */float k=floor(w);int pi=int(h3(ivec3(int(k),11,3))*4.);
+  vec3 P=pi==0?pp(0):pi==1?pp(15):pi==2?pp(20):vec3(.30,.50,.72);o=vec4(P*(1.-.18*smoothstep(.8,1.,fract(w))),step(.5,edg));}}

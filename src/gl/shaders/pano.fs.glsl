@@ -1,12 +1,15 @@
 uniform vec3 uSun,uLd,uLc,uHill;uniform vec2 uRes,uOff;uniform float uCv,uDk,uNt,uFl,uHz,uMorph;uniform highp sampler3D uN3;uniform int uSt;out vec4 o;
-const vec3 BR=vec3(5.8e-6,13.5e-6,33.1e-6);const float BM=6e-6;const vec3 BO=vec3(.65e-6,1.88e-6,.085e-6);const float RE=6.36e6,RA=6.42e6;
+uniform vec3 uBR,uBO,uStar;/* Rayleigh, absorbing gas, star colour: Earth's, or an alien world's (sim/alien.js xeno) */
+#define BR uBR
+#define BO uBO
+const float BM=6e-6;const float RE=6.36e6,RA=6.42e6;
 vec2 dens(float h){return vec2(exp(-h/8000.),exp(-h/1200.));}
 float top(vec3 p,vec3 d){float b=dot(p,d);return -b+sqrt(max(b*b-dot(p,p)+RA*RA,0.));}
 vec3 odS(vec3 p,vec3 s){float L=top(p,s)/6.;vec2 a=vec2(0);float mn=1e9;for(int i=0;i<6;i++){float h=length(p+s*L*(float(i)+.5))-RE;mn=min(mn,h);a+=dens(max(h,-2000.))*L;}return BR*a.x+BM*1.1*a.y+BO*a.x+max(-mn,0.)*2e-4;}
 vec3 atmo(vec3 rd){vec3 p0=vec3(0,RE+20.,0);float L=min(top(p0,rd),4e5);float mu=dot(rd,uSun);float pr=.0596831*(1.+mu*mu);const float g=.78;float pm=.0795775*(1.-g*g)/pow(1.+g*g-2.*g*mu,1.5);
  vec3 od=vec3(0),R=vec3(0);float t0=0.;for(int i=0;i<16;i++){float t1=L*pow(float(i+1)/16.,2.);float dt=t1-t0;vec3 p=p0+rd*(t0+dt*.5);t0=t1;vec2 d=dens(length(p)-RE)*dt;d.y*=uHz;od+=BR*d.x+BM*1.1*d.y+BO*d.x;vec3 T=exp(-od),Ts=exp(-odS(p,uSun));
   R+=T*(Ts*(BR*d.x*pr+BM*d.y*pm)+(BR*d.x+BM*d.y)*(.028+.06*Ts)*smoothstep(-.12,.5,uSun.y));}
- float ml=max(dot(rd,uLd),0.);return R*20.+uNt*(vec3(.0026,.0045,.0098)*(1.+1.2*exp(-rd.y*5.))+uLc*(.012*pow(ml,40.)+.006*pow(ml,6.)));}
+ float ml=max(dot(rd,uLd),0.);return R*20.*uStar+uNt*(vec3(.0026,.0045,.0098)*(1.+1.2*exp(-rd.y*5.))+uLc*(.012*pow(ml,40.)+.006*pow(ml,6.)));}
 float cl(vec3 p,bool fine){float h=(p.y-1300.)/1900.;if(h<0.||h>1.)return 0.;vec3 q=p;q.xz+=uOff*9000.+h*vec2(260.,-150.);
  vec4 m=textureLod(uN3,vec3(q.xz/23000.,.37+uMorph*.1),0.);float cv=clamp(mix(.10,.98,uCv)+(m.a-.5)*(1.3-1.1*uCv),0.,1.);if(cv<.02)return 0.;
  vec4 n=textureLod(uN3,q/vec3(4300.,3900.,4300.)+vec3(0,uMorph*.06,0),0.);float tall=mix(.45,1.,clamp((m.a-.35)*2.2,0.,1.));float pr=smoothstep(0.,.07,h)*(1.-smoothstep(tall*.45,tall,h));

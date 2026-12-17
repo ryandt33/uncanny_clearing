@@ -261,3 +261,50 @@ input[type='range'] {
     transition: none !important;
   }
 }
+
+/* style controls: a collapsible row of sliders under the other settings */
+#styd {
+  grid-column: 1 / -1;
+}
+#styd summary {
+  cursor: pointer;
+  padding: 2px 6px;
+}
+#styd .sgrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 16px;
+  padding: 6px;
+}
+#styd label {
+  display: grid;
+  gap: 2px;
+}
+@media (max-width: 700px) {
+  #styd .sgrid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* alien world: mode, seed and Randomize on one full-width row */
+#alw {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+#alM {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#alSd {
+  width: 7em;
+  flex: none;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+#alRn {
+  flex: none;
+  min-width: max-content;
+  white-space: nowrap;
+}

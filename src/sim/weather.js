@@ -1,6 +1,7 @@
 import { TAU, clamp, lerp, n2, ss, hash, nrm, mul, mix3, lum } from '../core/math';
 import { CALM } from '../core/flags';
 import { S, W, E } from './state';
+import { xeno } from './alien';
 
 // weather(dt): ease W towards the chosen or wandering weather (dt<0 snaps). env(): sun, moon, light and season colours into E.
 export const WX = {
@@ -112,13 +113,11 @@ export function env() {
       od[0] += Math.exp(-h / 8000) * dt;
       od[1] += Math.exp(-h / 1200) * dt;
     }
-    return [
-      [5.8e-6, 0.65e-6],
-      [13.5e-6, 1.88e-6],
-      [33.1e-6, 0.085e-6],
-    ].map((q) => Math.exp(-(q[0] + q[1]) * od[0] * 0.92 - 6.6e-6 * od[1]));
+    // Rayleigh scattering and the absorbing gas per channel: Earth's, or an alien world's (sim/alien.js xeno)
+    return [0, 1, 2].map((i) => Math.exp(-(X.br[i] + X.bo[i]) * od[0] * 0.92 - 6.6e-6 * od[1]));
   };
-  let sE = mul(trans(sun), 24 * ss(-0.022, 0.03, sun[1])),
+  const X = xeno();
+  let sE = mul(trans(sun), 24 * ss(-0.022, 0.03, sun[1])).map((v, i) => v * X.star[i]),
     mE = mul(trans(moon), 1);
   const dk = 1 - ss(-0.22, -0.05, sun[1]);
   E.night = dk;
@@ -147,7 +146,8 @@ export function env() {
     1.56 *
     Math.pow(E.key, -0.8) *
     lerp(0.78, 1, tw) *
-    (1 + 0.22 * W.cover) *
+    /* no snow-cover boost: incident metering already puts sunlit snow at zone VII-VIII */
+    Math.pow(2, -1.8 * W.dark) * // bad weather stays lower-key (P8): the meter would expose rain like sun; eye and photographer let it go moody
     (1 + 0.9 * ss(-0.24, -0.05, sun[1]) * (1 - ss(-0.02, 0.12, sun[1])));
   E.season = s;
   E.g1 = keyc(s, [
