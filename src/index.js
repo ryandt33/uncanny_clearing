@@ -13,6 +13,8 @@ import { createPrograms } from './gl/programs';
 import { createTextures } from './gl/textures';
 import { createGeometry } from './gl/geometry';
 import { createRenderer } from './gl/renderer';
+import { createGLW } from './gpu/glw';
+import { createProgramsGPU } from './gpu/programs';
 import { createControls } from './ui/controls';
 
 const $ = (i) => document.getElementById(i);
@@ -32,10 +34,17 @@ export function boot() {
     loadt.textContent = t;
     return new Promise((r) => setTimeout(r, 20));
   };
-  run().catch((e) => fail('Something went wrong while building the meadow.\n' + e.message));
+  run().catch((e) => {
+    console.error(e);
+    fail('Something went wrong while building the meadow.\n' + e.message);
+  });
 
   async function run() {
-    const gl = cv.getContext('webgl2', {
+    // WebGPU back end: ?gpu in the address (or window.__gpu before load)
+    const GPU = !!window.__gpu || new URLSearchParams(location.search).has('gpu');
+    const gl = GPU
+      ? await createGLW(cv)
+      : cv.getContext('webgl2', {
       antialias: false,
       alpha: false,
       powerPreference: 'high-performance',
@@ -45,13 +54,13 @@ export function boot() {
       return fail(
         'This browser or device has no WebGL2, so the meadow can’t be drawn here. Try a current browser with hardware acceleration switched on.',
       );
-    if (!gl.getExtension('EXT_color_buffer_float'))
+    if (!GPU && !gl.getExtension('EXT_color_buffer_float'))
       return fail(
         'This graphics chip can’t store the high-range image the meadow needs. Try a desktop or a newer phone.',
       );
 
     // shaders compile in the background while the CPU builds geometry
-    const P = createPrograms(gl),
+    const P = GPU ? createProgramsGPU(gl) : createPrograms(gl),
       PG = P.PG;
     await tick('Growing the trees');
     const solid = buildSolid();
@@ -149,6 +158,7 @@ export function boot() {
           weather(-1);
           env();
         },
+        gpu: GPU,
         shot(w, h, png, rs) {
           cv.width = w;
           cv.height = h;
@@ -160,12 +170,22 @@ export function boot() {
           R.resetHistory();
           for (let i = 0; i < (window.__n || 7); i++) R.render();
           ui.hud();
+          if (GPU) return png === 2 ? gl.done().then(() => '') : gl.canvasPNG(!png);
           gl.finish();
           return png === 2 ? '' : png ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.93);
         },
         // GPU-bound timing: n frames back to back, then wait for the GPU; returns ms per frame
         // GPU-bound timing: n frames back to back, then a 1-pixel readback (a real sync point); ms per frame
         bench(n) {
+          if (GPU)
+            return (async () => {
+              R.render();
+              await gl.done();
+              const t0 = performance.now();
+              for (let i = 0; i < n; i++) R.render();
+              await gl.done();
+              return (performance.now() - t0) / n;
+            })();
           const px = new Uint8Array(4),
             sync = () => {
               gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -182,6 +202,10 @@ export function boot() {
           R.gi = v;
         },
         meter: R.meter,
+        occPoll: R.occPoll,
+        inv: () => R.inv,
+        occClear: R.occClear,
+        occ: () => { window.__occq = 1; R.render(); window.__occq = 0; },
         err: () => gl.getError(),
         prof: () => R.prof,
         sites: (y) => rings0(y),

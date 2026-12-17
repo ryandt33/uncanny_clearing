@@ -1,7 +1,7 @@
 uniform mat4 uVP,uS0,uS1;uniform vec3 uCam,uL,uLE;uniform vec2 uWd;
 uniform sampler2D uSkA,uSkB,uHt,uM,uCan,uG2;uniform sampler2DShadow uSh;uniform sampler2DArray uTx;
 uniform float uSkM,uSnow,uWet,uFog,uT,uWind,uCov,uFlash,uClip,uSeason,uFrost,uYr,uShK;uniform vec3 uGr,uGr2;uniform vec2 uCO;
-vec4 skyL(vec3 d,float l){float v=sqrt(max(asin(clamp(d.y,-1.,1.)),0.)/(PI*.5));vec2 u=vec2(atan(d.z,d.x)/(2.*PI),clamp(v,.006,.995));return mix(textureLod(uSkA,u,l),textureLod(uSkB,u,l),uSkM);}
+vec4 skyL(vec3 d,float l){float v=sqrt(max(asin(clamp(d.y,-1.,1.)),0.)/(PI*.5));vec2 u=vec2(atan(d.z,d.x)/(2.*PI),clamp(v,.006,.995));if(uSkM>=1.)return textureLod(uSkB,u,l);if(uSkM<=0.)return textureLod(uSkA,u,l);return mix(textureLod(uSkA,u,l),textureLod(uSkB,u,l),uSkM);} // one fetch unless the sky is cross-fading
 vec3 amb(vec3 n){vec3 a=mix(skyL(normalize(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3),6.).rgb,skyL(vec3(0,.8,.6),7.).rgb,.5);
  float d=.5-.5*n.y;vec3 b=mix(uGr,vec3(.7),uSnow)*(a*.5+uLE*max(uL.y,0.)*.16);return mix(a*1.20,b*1.18,d*d*.85)+uFlash*vec3(.6,.7,1.)*(.5+.5*n.y);}
 vec4 hmap(vec2 x){return textureLod(uHt,x/160.+.5,0.);}
@@ -9,7 +9,10 @@ float snowD(vec2 x,vec4 h,float can){return h.g*pow(uSnow,1.15)*(1.-.5*can)*step
 float cloudSh(vec2 x){float n=textureLod(uTx,vec3(x*.0035+uCO,5.),3.).a;return mix(1.,smoothstep(.36,.52,n+.10-uCov*.10),clamp(uCov*2.,0.,.66)*(1.-smoothstep(.7,1.,uCov)));}
 // two cascades in one atlas (near on the left, far on the right); 6-tap rotated disc, blended across the seam
 uniform float uShPx; // one texel of a cascade, in cascade uv
-float shTap(vec4 a,float o,float px,vec2 fc){a.xy=a.xy*.5+.5;a.z=a.z*.5+.5-.0006;float r=fract(52.98*fract(dot(fc,vec2(.0671,.00584))))*6.283,s=0.;
+uniform sampler2D uShM; // per 16x16 atlas tile (dilated to its neighbours): min and max depth (shmm.fs)
+float shTap(vec4 a,float o,float px,vec2 fc){a.xy=a.xy*.5+.5;a.z=a.z*.5+.5-.0006;
+ // every tap lies within ~9 texels, inside the tile's dilated bounds: wholly in front of or behind them, all six agree
+ {vec2 mm=texelFetch(uShM,ivec2(clamp(vec2(a.x*.5+o,a.y),0.,.99999)*vec2(textureSize(uShM,0))),0).rg;if(a.z<=mm.x)return 1.;if(a.z>mm.y)return 0.;}float r=fract(52.98*fract(dot(fc,vec2(.0671,.00584))))*6.283,s=0.;
  for(int i=0;i<6;i++){float k=float(i)+.5,t=r+k*2.4,d=sqrt(k/6.)*2.6*px;vec2 u=a.xy+vec2(cos(t),sin(t))*d;s+=texture(uSh,vec3(u.x*.5+o,u.y,a.z));}return s/6.;}
 float shadow(vec3 p,vec3 n,vec2 fc){
  float far=length(p-uCam);vec3 q=p+n*.035;vec4 a=uS0*vec4(q,1);float e0=max(abs(a.x),abs(a.y));

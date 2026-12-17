@@ -34,6 +34,7 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
     const n = I.length;
     return {
       n,
+      nv: V.length / 3,
       v: vao(() => {
         buf(new Float32Array(V));
         attr(0, 3, FLT, 0, 12, 0);
@@ -68,6 +69,7 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
     }
     return {
       n: I.length,
+      nv: V.length / 4,
       v: vao(() => {
         buf(new Float32Array(V));
         attr(0, 4, FLT, 0, 16, 0);
@@ -128,6 +130,23 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
       gl.bindBuffer(gl.ARRAY_BUFFER, bQ);
       attr(0, 2, FLT, 0, 8, 0);
     });
+  // a template mesh (aL = 3 floats) copied M times, the copy index in aL.w, for M clusters per instance
+  const MC = [1, 4];
+  const rep = (V, I, extra = {}) => {
+    const o = { ...extra, n: I.length, nv: V.length / 3 };
+    o.r = {};
+    for (const M of MC) {
+      if (o.nv * M > 65535) break;
+      const V4 = [],
+        I4 = [];
+      for (let c = 0; c < M; c++) {
+        for (let i = 0; i < V.length; i += 3) V4.push(V[i], V[i + 1], V[i + 2], c);
+        for (const x of I) I4.push(x + c * o.nv);
+      }
+      o.r[M] = { n: I4.length, b: buf(new Float32Array(V4)), i: buf(new Uint16Array(I4), gl.ELEMENT_ARRAY_BUFFER) };
+    }
+    return o;
+  };
   const lm = (n, f) => {
     const V = [],
       I = [];
@@ -145,7 +164,7 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
         I.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
       }
     }
-    return { n: I.length, b: buf(new Float32Array(V)), i: buf(new Uint16Array(I), gl.ELEMENT_ARRAY_BUFFER) };
+    return rep(V, I);
   };
   const TW = (() => {
     const V = [],
@@ -155,7 +174,7 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
       for (const t of [0, 0.5, 1]) V.push(t, -1, i, t, 1, i);
       I.push(o, o + 1, o + 2, o + 1, o + 3, o + 2, o + 2, o + 3, o + 4, o + 3, o + 5, o + 4);
     }
-    return { n: I.length, b: buf(new Float32Array(V)), i: buf(new Uint16Array(I), gl.ELEMENT_ARRAY_BUFFER) };
+    return rep(V, I);
   })();
   // conifer needles as geometry: per shoot spray NN thin strips, aL = (t along the needle, side, spray*64 + needle)
   // Built at 56, 28, 14 and 7 needles per shoot; only the nearest 56 mesh bends each needle (two segments), the rest
@@ -171,7 +190,7 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
           for (const t of T) V.push(t, -1, j * 64 + m, t, 1, j * 64 + m);
           for (let s = 0; s < T.length - 1; s++) I.push(o + 2 * s, o + 2 * s + 1, o + 2 * s + 2, o + 2 * s + 1, o + 2 * s + 3, o + 2 * s + 2);
         }
-      return { n: I.length, nn: NN, b: buf(new Float32Array(V)), i: buf(new Uint16Array(I), gl.ELEMENT_ARRAY_BUFFER) };
+      return rep(V, I, { nn: NN });
     };
   for (const k in SP) {
     SP[k].m = [lm(SP[k].nl, 1), lm(SP[k].nl, 0), lm(3, 0), TW];
@@ -188,7 +207,7 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
         SP[k].m.push(ndl(Math.ceil(SP[k].nl / 2), nn, b));
   }
   function upload(g, k) {
-    const m = { k, tbs: g.tbs, n: g.n, lod: g.lod, nodes: g.nodes };
+    const m = { k, tbs: g.tbs, n: g.n, lod: g.lod, nodes: g.nodes, cb: window.__cullStat ? g.cb : null };
     m.v = vao(() => {
       buf(g.vb);
       attr(0, 3, FLT, 0, 52, 0);
@@ -198,19 +217,53 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
       attr(4, 2, FLT, 0, 52, 44);
       buf(g.ix, gl.ELEMENT_ARRAY_BUFFER);
     });
-    m.cb = buf(g.cb);
-    m.lv = SP[k].m.map((L) =>
-      vao(() => {
-        gl.bindBuffer(gl.ARRAY_BUFFER, L.b);
-        attr(0, 3, FLT, 0, 12, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, m.cb);
-        for (const l of [1, 2, 3]) {
-          gl.enableVertexAttribArray(l);
-          gl.vertexAttribDivisor(l, 1);
+    // a cluster stream (24 bytes per cluster) with one vertex array per template and clusters-per-instance;
+    // padded so the spare copies of a draw's last instance read inside the buffer (stride up to 16, 4 copies)
+    const stream = (bytes) => {
+      const cb = new Uint8Array(bytes.byteLength + 4 * 16 * 24 * 2);
+      cb.set(bytes);
+      const b = buf(cb),
+        lv = {};
+      for (const M of MC)
+        lv[M] = SP[k].m.map((L) =>
+          vao(() => {
+            gl.bindBuffer(gl.ARRAY_BUFFER, L.r[M].b);
+            attr(0, 4, FLT, 0, 16, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, b);
+            for (let l = 1; l <= 3 * M; l++) {
+              gl.enableVertexAttribArray(l);
+              gl.vertexAttribDivisor(l, 1);
+            }
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, L.r[M].i);
+          }),
+        );
+      return { b, lv };
+    };
+    Object.assign(m, stream(new Uint8Array(g.cb)));
+    // twigs: leaf.vs draws a twig spray on only 46% of clusters, chosen by the cluster's own random byte. Each
+    // thinning stride k gets its own stream of just those clusters (and only every k-th), so the rest are never
+    // run through the vertex shader at all. The kept set is a slight superset; the shader still makes the call.
+    {
+      const C8 = new Int8Array(g.cb),
+        nc = g.tbs.length;
+      m.tw = {};
+      for (const k of [1, 2, 4, 8]) {
+        const keep = [];
+        for (let i = 0; i < nc; i += k) {
+          const rn = Math.max(C8[i * 24 + 19] / 127, -1) * 0.5 + 0.5,
+            f = rn * 77.7 - Math.floor(rn * 77.7);
+          if (f <= 0.4605 || f > 0.9999) keep.push(i);
         }
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, L.i);
-      }),
-    );
+        const by = new Uint8Array(keep.length * 24),
+          src = new Uint8Array(g.cb),
+          tb = new Float32Array(keep.length);
+        keep.forEach((i, j) => {
+          by.set(src.subarray(i * 24, i * 24 + 24), j * 24);
+          tb[j] = g.tbs[i];
+        });
+        m.tw[k] = { ...stream(by), tbs: tb };
+      }
+    }
     return m;
   }
   const pool = {};

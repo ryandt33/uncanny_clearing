@@ -3,6 +3,9 @@ in vec3 vP,vN;in vec2 vU;in vec4 vC;flat in float vTy;uniform sampler2DArray uLf
 layout(location=1)out vec4 o1;uniform vec3 uBr,uBf;
 #endif
 void main(){
+#ifdef PRE
+o=vec4(1);
+#endif
 #ifdef CLIP
 if(vP.y<uClip)discard;
 #endif
@@ -19,6 +22,7 @@ if(vP.y<uClip)discard;
   o=vec4(fogc(c,vP),1);
 #endif
   return;}
+#ifndef NDL
  if(vTy>8.){
 #ifdef BAKE
   o=vec4(dot(normalize(vN),uBr)*.5+.5,vN.y*.5+.5,.8,1);o1=vec4(0,.30+.2*vC.x,0,1);
@@ -29,6 +33,8 @@ if(vP.y<uClip)discard;
  float al=clamp((t.a*(1.+far*(nd?.5:.3))-.5)/max(fw,.02)+.5,0.,1.);
 #ifdef BAKE
  if(al<.5)discard;vec3 n=normalize(vN);o=vec4(dot(n,uBr)*.5+.5,n.y*.5+.5,vC.y*(nd?.55+.45*t.g:1.),1);o1=vec4(1,clamp(vC.x*.7+.3*t.r,0.,1.),vC.z,1);
+#elif defined(PRE)
+ if(al<.06)discard;o=vec4(0,0,0,al);
 #elif defined(SHADOW)
  if(al<.5)discard;
 #else
@@ -44,5 +50,6 @@ if(vP.y<uClip)discard;
  float ao=vC.y*cav;float sh=shadow(vP,n,gl_FragCoord.xy)*cloudSh(vP.xz);float d=dot(n,uL);float nl=clamp(d*.88+.12,0.,1.),bk=clamp(-d*.75+.25,0.,1.);float vl=pow(max(dot(-v,uL),0.),5.);
  ro=mix(ro,.26,uWet*.7);vec3 c=alb*uLE*nl*sh/PI+tr*uLE*(bk*.75+vl*.9)*sh/PI*mix(.6,1.,ao)+uLE*sh*ggx(n,v,uL,ro,f0)*cav*.4+(alb+tr*.22)*amb(n)*ao*ao+envS(n,v,ro,f0)*ao*ao*ao*(nd?.08:.15);
  o=vec4(fogc(c,vP),al);
+#endif
 #endif
 }

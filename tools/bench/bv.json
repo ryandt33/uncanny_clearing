@@ -1,0 +1,11 @@
+[{"name":"boot","S":{"T":0.3,"tod":17,"wx":"fair"},"cam":{}},
+{"name":"wide","S":{"T":30.62,"tod":10.5,"wx":"fair"},"cam":{"x":2.6,"z":2,"h":2.2,"yaw":0.9,"pitch":0.1,"d":16.6}},
+{"name":"summer","S":{"T":30.4,"tod":15,"wx":"fair"},"cam":{"x":-3,"z":4,"h":1.7,"yaw":-1.9,"pitch":0.08,"d":20}},
+{"name":"high","S":{"T":30.62,"tod":11,"wx":"fair"},"cam":{"x":0,"z":0,"h":2,"yaw":0.4,"pitch":0.6,"d":30}},
+{"name":"far","S":{"T":30.62,"tod":14,"wx":"fair"},"cam":{"x":0,"z":0,"h":1.6,"yaw":2.6,"pitch":0.05,"d":24}},
+{"name":"spring","S":{"T":30.22,"tod":9,"wx":"fair"},"cam":{"x":2.6,"z":2,"h":2.2,"yaw":-0.5,"pitch":0.1,"d":16.6}},
+{"name":"winter","S":{"T":30.9,"tod":13,"wx":"clear"},"cam":{"x":2.6,"z":2,"h":2.2,"yaw":0.9,"pitch":0.15,"d":18}},
+{"name":"ground","S":{"T":30.35,"tod":16,"wx":"fair"},"cam":{"x":-2,"z":-3,"h":0.5,"yaw":1.4,"pitch":-0.05,"d":3}},
+{"name":"pond","S":{"T":30.45,"tod":12,"wx":"fair"},"cam":{"x":6.3,"z":4.9,"h":1.2,"yaw":0.9,"pitch":0.25,"d":11}},
+{"name":"pine","S":{"T":30.95,"tod":15,"wx":"fair"},"cam":{"x":-6.6,"z":0.9,"h":1.3,"yaw":1.0,"pitch":0.05,"d":1.4}},
+{"name":"oak","S":{"T":30.95,"tod":15,"wx":"fair"},"cam":{"x":0,"z":0,"h":2.5,"yaw":2.2,"pitch":-0.3,"d":4}}]

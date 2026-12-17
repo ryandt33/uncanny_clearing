@@ -1,0 +1,35 @@
+// Every shader program: [id, vertex body (0 = full-screen triangle), fragment body, defines, preamble].
+// Preamble: 0 common only, 1 common + scene, 2 common + post. Shared by the WebGL builder (programs.js) and the
+// WGSL generator (tools/wgsl.mjs), so both back ends always hold the same set.
+export const PROGRAMS = (() => {
+  const L = [
+    ['tex', 0, 'tex.fs', '', 0],
+    ['n3', 0, 'n3.fs', '', 0],
+    ['nrm', 0, 'nrm.fs', '', 0],
+    ['lf', 0, 'lf.fs', '', 0],
+    ['pano', 0, 'pano.fs', '', 0],
+  ];
+  for (const n of ['tree', 'leaf', 'solid']) {
+    L.push([n, n + '.vs', n + '.fs', '', 1], [n + 'S', n + '.vs', n + '.fs', '#define SHADOW\n', 1]);
+    if (n !== 'solid') L.push([n + 'B', n + '.vs', n + '.fs', '#define BAKE\n', 1]);
+    // leaf depth prepass: the colour pass's alpha-to-coverage mask and depth, nothing else
+    if (n === 'leaf') L.push(['leafP', 'leaf.vs', 'leaf.fs', '#define SHADOW\n#define PRE\n', 1]);
+    // geometric conifer needles in the main view: opaque, so no discard and no alpha-to-coverage, and early depth works
+    if (n === 'leaf') L.push(['leafN', 'leaf.vs', 'leaf.fs', '#define NDL\n', 1]);
+    // the water-reflection pass clips at the surface; the main pass is compiled without that discard so early depth
+    // rejection stays on
+    L.push([n + 'C', n + '.vs', n + '.fs', '#define CLIP\n', 1]);
+  }
+  for (const n of ['grass', 'flower', 'water', 'sky', 'part', 'imp', 'plant', 'shroom']) L.push([n, n + '.vs', n + '.fs', '', 1]);
+  L.push(['impC', 'imp.vs', 'imp.fs', '#define CLIP\n', 1]);
+  for (const n of ['down', 'up', 'final', 'shmm']) L.push([n, 0, n + '.fs', '', 0]);
+  for (const n of ['gi', 'vol', 'comp', 'taa', 'meter', 'pyr']) L.push([n, 0, n + '.fs', '', 2]);
+  return L;
+})();
+// fragment bodies that take the material helpers (normal maps, POM, GGX) unless drawn for shadow or bake
+export const MAT = ['tree.fs', 'leaf.fs', 'solid.fs', 'water.fs', 'shroom.fs', 'plant.fs'];
+// texture unit for each sampler uniform
+export const UN = {
+  uSkA: 0, uSkB: 1, uHt: 2, uM: 3, uCan: 4, uSh: 5, uTx: 6, uRf: 7, uA: 8, uB: 9, uC: 10,
+  uDp: 11, uN3: 12, uG2: 13, uIa: 14, uIb: 15, uLfT: 16, uNm: 17, uZp: 19, uCp: 20, uShM: 18, uShD: 21,
+};

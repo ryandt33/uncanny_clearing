@@ -25,6 +25,8 @@ import partVs from './part.vs.glsl?raw';
 import plantFs from './plant.fs.glsl?raw';
 import plantVs from './plant.vs.glsl?raw';
 import post from './post.glsl?raw';
+import pyrFs from './pyr.fs.glsl?raw';
+import shmmFs from './shmm.fs.glsl?raw';
 import raysFs from './rays.fs.glsl?raw';
 import scene from './scene.glsl?raw';
 import shroomFs from './shroom.fs.glsl?raw';
@@ -68,6 +70,8 @@ export const SHADERS = {
   'plant.fs': plantFs,
   'plant.vs': plantVs,
   post: post,
+  'pyr.fs': pyrFs,
+  'shmm.fs': shmmFs,
   'rays.fs': raysFs,
   scene: scene,
   'shroom.fs': shroomFs,

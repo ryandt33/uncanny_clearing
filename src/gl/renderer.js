@@ -66,6 +66,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }
     bt(3, tM);
     gl.texSubImage2D(T2, 0, 0, 0, MS, MS, gl.RGBA, gl.UNSIGNED_BYTE, M);
+    plAll = true;
   }
   const can0 = new Uint8Array(CS * CS * 2);
   for (let j = 0; j < CS; j++)
@@ -96,6 +97,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
           if (!q.ever) can[k + 1] = Math.max(can[k + 1], a * (1 - ss(0.6, 1.5, d)));
         }
     }
+    plCheck = true;
     bt(4, tC);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texSubImage2D(T2, 0, 0, 0, CS, CS, gl.RG, gl.UNSIGNED_BYTE, can);
@@ -153,6 +155,34 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     o.lens = T(w, h);
     o.gi = T(Math.max(2, w >> 1), Math.max(2, h >> 1));
     o.vol = T(Math.max(2, w >> 1), Math.max(2, h >> 1));
+    {
+      // GI gather pyramids (pyr.fs): far taps read coarse levels, so the gather stays in cache at any width
+      const pw = Math.max(2, w >> 1),
+        ph = Math.max(2, h >> 1),
+        L = 6,
+        mk = (f, flt) => {
+          const t = gl.createTexture();
+          gl.bindTexture(T2, t);
+          gl.texStorage2D(T2, L, f, pw, ph);
+          gl.texParameteri(T2, gl.TEXTURE_MIN_FILTER, flt);
+          gl.texParameteri(T2, gl.TEXTURE_MAG_FILTER, flt === gl.NEAREST_MIPMAP_NEAREST ? gl.NEAREST : gl.LINEAR);
+          for (const a of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(T2, a, gl.CLAMP_TO_EDGE);
+          o.tx.push(t);
+          return t;
+        };
+      o.zp = mk(gl.R32F, gl.NEAREST_MIPMAP_NEAREST);
+      o.cp = mk(gl.RGBA16F, gl.LINEAR_MIPMAP_NEAREST);
+      o.pl = [];
+      for (let l = 0; l < L; l++) {
+        const f = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T2, o.zp, l);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, T2, o.cp, l);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        o.fb.push(f);
+        o.pl.push({ f, w: Math.max(1, pw >> l), h: Math.max(1, ph >> l) });
+      }
+    }
     o.mt = T(16, 9);
     hist = 0;
     o.ms = gl.createFramebuffer();
@@ -268,6 +298,32 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     ]);
   }
   let S0, S1;
+  // shadow tile bounds (shmm.fs): min/max depth per 16x16 atlas tile, then widened to the 3x3 neighbourhood. shTap()
+  // returns at once where all its taps must agree, which is nearly everywhere: only penumbrae take the six taps
+  const shm = [2, 4].map((s) => {
+    const t = gl.createTexture();
+    bt(18, t);
+    gl.texStorage2D(T2, 1, gl.RG32F, (SZ * 2) >> s, SZ >> s);
+    for (const a of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(T2, a, gl.NEAREST);
+    for (const a of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(T2, a, gl.CLAMP_TO_EDGE);
+    return { t, f: fbo(t), w: (SZ * 2) >> s, h: SZ >> s };
+  });
+  function shadowBounds() {
+    // read as raw depth: compare off, and nearest filtering (WebGL treats a linearly filtered depth texture
+    // without compare as incomplete)
+    const flt = (f, c) => {
+      gl.texParameteri(T2, gl.TEXTURE_COMPARE_MODE, c);
+      for (const a of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(T2, a, f);
+    };
+    bt(21, tS);
+    flt(gl.NEAREST, gl.NONE);
+    quad(PG.shmm, shm[0], (u) => gl.uniform1f(u('uSt'), 0));
+    bt(21, shm[0].t);
+    quad(PG.shmm, shm[1], (u) => gl.uniform1f(u('uSt'), 1));
+    bt(21, null);
+    bt(5, tS);
+    flt(gl.LINEAR, gl.COMPARE_REF_TO_TEXTURE);
+  }
   const com = (id, VP, eye, clip) => {
     const q = PG[clip > -90 && PG[id + 'C'] ? id + 'C' : id],
       u = q.u;
@@ -288,7 +344,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     v3('uLE', E.LE);
     if (u('uWd')) gl.uniform2f(u('uWd'), 0.86, -0.51);
     if (u('uCO')) gl.uniform2f(u('uCO'), S.t * 0.0032, S.t * -0.0016);
-    f('uSkM', skM);
+    f('uSkM', DB('skMix') && skM >= 1 ? 0.99999 : skM); // TEMP measurement: force the two-fetch sky path
     f('uSnow', W.cover);
     f('uWet', W.wet);
     f('uFog', 0.0008 + 0.006 * W.rain + 0.009 * W.snow + 0.02 * W.fog * W.fog + 0.0004 * W.cov);
@@ -317,7 +373,29 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     return l;
   };
   let drawn = 0;
+  // TEMP measurement hooks: window.__dbg = { rdX: 1 } runs category X's vertex shaders with the rasteriser off, skX skips its draws
+  const INV = {};
+  const iv = (k, n) => { INV[k] = (INV[k] || 0) + n; };
+  const DB = (k) => window.__dbg && window.__dbg[k];
+  const RD = (k, on) => { if (DB('rd' + k)) on ? gl.enable(gl.RASTERIZER_DISCARD) : gl.disable(gl.RASTERIZER_DISCARD); };
   const p2 = (x) => 1 << Math.floor(Math.log2(x) + 0.0001); // largest power of two <= x
+  // clusters per instance for each kind of leaf draw (window.__mc overrides while measuring)
+  const MC0 = { leaf: 4, sleaf: 4, nd: 4, twig: 4, stwig: 4 };
+  const mcOf = (c) => (window.__mc && window.__mc[c]) || MC0[c];
+  // bind cluster stream S for template ni: M clusters per instance, every k-th cluster from a0
+  function clusters(S, M, ni, a0, k, n, u) {
+    gl.bindVertexArray(S.lv[M][ni]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, S.b);
+    const st = 24 * k * M;
+    for (let c = 0; c < M; c++) {
+      const o = (a0 + c * k) * 24,
+        l = 1 + 3 * c;
+      gl.vertexAttribPointer(l, 4, FLT, false, st, o);
+      gl.vertexAttribPointer(l + 1, 4, gl.BYTE, true, st, o + 16);
+      gl.vertexAttribPointer(l + 2, 1, FLT, false, st, o + 20);
+    }
+    gl.uniform2f(u('uMC'), M, n);
+  }
   function drawTrees(list, VP, eye, clip, sh, lq, bk, inner) {
     const s = E.season;
     const vs = [];
@@ -328,6 +406,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         h = q.H * g * t.sc,
         r = h * 0.62 + 0.4;
       if (!vis(VP, t.x, t.y + h * 0.5, t.z, r)) continue;
+      if (OCC.hid && !sh && !bk && clip < -90 && OCC.hid.has(t)) continue;
       // outer cascade: a caster whose whole shadow column lies well inside the inner cascade's sharp zone is never
       // looked up there (shadow() and the light shafts read the outer map only beyond 0.8 of the inner one)
       if (inner) {
@@ -346,7 +425,11 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       t.pop == null
         ? 1
         : ((p) => (p >= 1 ? 1 : 1 - Math.pow(1 - p, 3) * Math.cos(p * 7)))(clamp((S.t - t.pop) / 1.3, 0, 1));
-    let p = com(bk ? 'treeB' : sh ? 'treeS' : 'tree', VP, eye, clip),
+    // trunks and branches go after the foliage: bark hidden behind nearer crowns is then rejected by the depth
+    // test instead of shaded and overwritten (the picture is the same; about 2 ms at 7680x2160)
+    const LF = !DB('trunkFirst');
+    const trunks = () => {
+    const p = com(bk ? 'treeB' : sh ? 'treeS' : 'tree', VP, eye, clip),
       u = p.u;
     if (bk) gl.uniform3fv(u('uBr'), bk);
     gl.uniform1f(u('uBk'), 0);
@@ -368,14 +451,27 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         gl.uniform3fv(u('uBc'), q.bc);
       }
       gl.bindVertexArray(m.v);
+      if (DB('skTrunk')) continue;
+      RD('Trunk', 1);
       gl.drawElements(gl.TRIANGLES, m.lod[L], gl.UNSIGNED_INT, 0);
+      RD('Trunk', 0);
       drawn += m.lod[L] / 3;
     }
-    {
-      p = com(bk ? 'leafB' : sh ? 'leafS' : 'leaf', VP, eye, clip);
+    };
+    for (const v of vs) v[0].mesh || (v[0].mesh = mesh(v[0].k, v[0].i));
+    if (!LF) trunks();
+    let p, u;
+    // depth prepass (main view): the leaf shader discards and sets alpha-to-coverage, so with depth writes on the GPU
+    // must shade every layer of a crown before it can depth-test. A cheap pass first lays down the same coverage and
+    // depth; the colour pass then runs with depth writes off, early depth rejection works, and each sample is shaded once
+    const PRE = !sh && !bk && clip <= -90 && !DB('noPre');
+    // only: 0 every leaf draw but the geometric needles, 1 the needles alone (main view, own opaque program), 2 all
+    const leaves = (id, only = 2) => {
+      p = com(id, VP, eye, clip);
       u = p.u;
       if (bk) gl.uniform3fv(u('uBr'), bk);
-      else if (!sh) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      else if (!sh && only !== 1) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      if (u('uDbg')) gl.uniform1f(u('uDbg'), DB('vsLeaf') ? 1 : 0);
       for (const [t, g, q, d, h] of vs) {
         const m = t.mesh,
           ls = leafState(t.k, t, s);
@@ -390,11 +486,13 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         // full detail: beyond 10 m a leaf is a few pixels wide and its curl is invisible, so it is drawn flat (same count, size, colour)
         const li = sh ? 2 : fl ? (d > 10 ? 1 : 0) : d * lq > 19 ? 2 : d * lq < 7 ? 0 : 1,
           nd = q.ty === 4 && !sh && !bk && li < 2, // conifers in view: real needles at every distance
+          skp = only < 2 && +nd !== only,
           kn = fl ? clamp(d / 8, 1, 8) : 1, // needle thinning: survivors widen by kn so a shoot covers the same area
           ni = nd ? 4 + (kn < 2 ? (d < 8 ? 0 : 1) : kn < 4 ? 2 : kn < 8 ? 3 : 4) : li,
           L = q.m[ni],
           nL = li === 2 ? 3 : q.nl,
           lk = li === 2 ? Math.sqrt(q.nl / 3) * 0.94 : 1;
+        if (skp) continue;
         if (li === 2 && !sh && !fl) k = Math.max(1, k >> 1);
         gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
         gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, 0);
@@ -413,22 +511,44 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         }
         if (u('uNd')) gl.uniform1f(u('uNd'), nd ? L.nn : 0);
         if (u('uKn')) gl.uniform1f(u('uKn'), kn);
-        gl.bindVertexArray(m.lv[ni]);
-        gl.bindBuffer(gl.ARRAY_BUFFER, m.cb);
         const a0 = Math.ceil(a / k) * k;
         if (a0 >= b) continue;
         if (u('uTh')) gl.uniform3f(u('uTh'), kc, a0, k);
-        const st = 24 * k,
-          o = a0 * 24;
-        gl.vertexAttribPointer(1, 4, FLT, false, st, o);
-        gl.vertexAttribPointer(2, 4, gl.BYTE, true, st, o + 16);
-        gl.vertexAttribPointer(3, 1, FLT, false, st, o + 20);
-        const n = Math.floor((b - a0 - 1) / k) + 1;
-        gl.drawElementsInstanced(gl.TRIANGLES, L.n, gl.UNSIGNED_SHORT, 0, n);
+        const n = Math.floor((b - a0 - 1) / k) + 1,
+          MC1 = mcOf(nd ? 'nd' : sh ? 'sleaf' : 'leaf'),
+          // WebGL caps a vertex stride at 255 bytes (24*k*M); thinned WebGL draws fall back to one cluster per instance
+          MCn = gl.isGPU || 24 * k * MC1 <= 255 ? MC1 : 1;
+        clusters(m, MCn, ni, a0, k, n, u);
+        const ck = q.ty === 4 ? 'Nd' : 'Leaf';
+        if (window.__cullStat && window.__CS && m.cb) {
+          // TEMP: how many of this draw's cluster vertices belong to clusters wholly outside the view
+          const F = new Float32Array(m.cb), sc = g * t.sc * pop(t), cs = Math.cos(t.rot), sn = Math.sin(t.rot),
+            rr = (q.L * 2.2 + q.twig * 1.2) * sc + 0.05, key = (sh ? 'sh' : clip > -90 ? 'rf' : bk ? 'bk' : 'main') + ck, st = (window.__CS[key] = window.__CS[key] || [0, 0]);
+          for (let c = a0; c < b; c += k) {
+            const x = F[c * 6] * sc, y = F[c * 6 + 1] * sc, z = F[c * 6 + 2] * sc;
+            st[0] += L.nv;
+            if (vis(VP, cs * x + sn * z + t.x, y + t.y, -sn * x + cs * z + t.z, rr)) st[1] += L.nv;
+          }
+        }
+        if (DB('sk' + ck)) continue;
+        RD(ck, 1);
+        iv((sh ? 's' : '') + ck, L.nv * n);
+        gl.drawElementsInstanced(gl.TRIANGLES, L.r[MCn].n, gl.UNSIGNED_SHORT, 0, Math.ceil(n / MCn));
+        RD(ck, 0);
         drawn += (L.n / 3) * n;
       }
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    };
+    const NS = !sh && !bk && clip <= -90 && !DB('noNdl');
+    if (NS) leaves('leafN', 1);
+    if (PRE) {
+      gl.colorMask(false, false, false, false);
+      leaves('leafP', NS ? 0 : 2);
+      gl.colorMask(true, true, true, true);
+      gl.depthMask(false);
     }
-    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    leaves(bk ? 'leafB' : sh ? 'leafS' : 'leaf', NS ? 0 : 2);
+    if (PRE) gl.depthMask(true);
     // twigs
     if (u('uTwig')) gl.uniform1f(u('uTwig'), 1);
     for (const [t, g, q, d, h] of vs) {
@@ -438,9 +558,6 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         bare = 1 - ls.amt;
       // full detail keeps every twig, except inside a crown in full leaf beyond 30 m, where the leaves hide them anyway
       if (sh ? bare < 0.5 : FULL && !bk && lq < 2 ? bare < 0.2 && d > 30 : d * lq > lerp(13, 46, bare)) continue;
-      const a = lb(m.tbs, g - q.life + 0.04),
-        b = lb(m.tbs, g);
-      if (b <= a) continue;
       // young trees carry few twigs: the brush of fine twigs only builds up as the crown matures
       const k = Math.max(g < 0.3 ? 8 : g < 0.5 ? 4 : g < 0.7 ? 2 : 1, (FULL && !bk && lq < 2) || sh ? 1 : p2(clamp((d * lq) / lerp(7, 12, bare) / Math.sqrt(ql), 1, 8)));
       gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
@@ -451,20 +568,22 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.uniform1f(u('uDrp'), q.drp);
       gl.uniform1f(u('uKS'), clamp(0.5 + g * 1.1, 0.5, 1) / t.sc); // thinned twigs stay their real length: no long loose sticks on young trees
       if (u('uCb')) gl.uniform3fv(u('uCb'), q.bc);
-      gl.bindVertexArray(m.lv[3]);
-      gl.bindBuffer(gl.ARRAY_BUFFER, m.cb);
-      const a0 = Math.ceil(a / k) * k;
-      if (a0 >= b) continue;
-      const st = 24 * k,
-        o = a0 * 24;
-      gl.vertexAttribPointer(1, 4, FLT, false, st, o);
-      gl.vertexAttribPointer(2, 4, gl.BYTE, true, st, o + 16);
-      gl.vertexAttribPointer(3, 1, FLT, false, st, o + 20);
-      const n = Math.floor((b - a0 - 1) / k) + 1;
-      gl.drawElementsInstanced(gl.TRIANGLES, TW.n, gl.UNSIGNED_SHORT, 0, n);
+      // the twig stream for stride k holds only every k-th cluster that can carry a twig spray
+      const tw = m.tw[k],
+        a0 = lb(tw.tbs, g - q.life + 0.04),
+        n = lb(tw.tbs, g) - a0,
+        MCn = mcOf(sh ? 'stwig' : 'twig');
+      if (n <= 0) continue;
+      clusters(tw, MCn, 3, a0, 1, n, u);
+      if (DB('skTwig')) continue;
+      RD('Twig', 1);
+      iv((sh ? 's' : '') + 'Twig', TW.nv * n);
+      gl.drawElementsInstanced(gl.TRIANGLES, TW.r[MCn].n, gl.UNSIGNED_SHORT, 0, Math.ceil(n / MCn));
+      RD('Twig', 0);
       drawn += (TW.n / 3) * n;
     }
     if (u('uTwig')) gl.uniform1f(u('uTwig'), 0);
+    if (LF) trunks();
   }
   function drawSolid(VP, eye, clip, sh) {
     const p = com(sh ? 'solidS' : 'solid', VP, eye, clip),
@@ -529,6 +648,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         if (Math.hypot(x, z) > 44) continue; // the whole meadow, wherever the camera stands
         if (!vis(C.VP, x, pl(x, z) + 0.2, z, 3.1)) continue;
         if (pondD(x, z) < -3.2) continue;
+        if (OCC.hid && OCC.hid.has('g' + i + ',' + j)) continue;
         list.push([d, i, j, x, z]);
       }
     list.sort((a, b) => a[0] - b[0]);
@@ -545,7 +665,11 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       }
       gl.uniform2i(u('uCh'), i, j);
       gl.uniform4f(u('uN'), n, 0, mul, 3800);
+      if (DB('skGrass')) continue;
+      RD('Grass', 1);
+      iv('Grass', m.nv * Math.ceil(n));
       gl.drawElementsInstanced(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0, Math.ceil(n));
+      RD('Grass', 0);
       drawn += (m.n / 3) * n;
     }
     if (s > 0.0) {
@@ -563,6 +687,99 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
   }
+  // ----- fern and plant-card candidates. plant.vs picks each slot's plant from a hash and the ground and canopy maps;
+  // most slots hold nothing, yet each one ran the whole 2,800-vertex fern mesh just to discard itself. Per chunk,
+  // list the slots that could hold a fern or a card, from the same hash and conservative (2x2 texel min/max) map
+  // bounds, and draw only those. plant.vs still makes the exact call, so the picture is unchanged.
+  const hsJ = (x) => {
+    x = (Math.imul(x, 747796405) + 2891336453) >>> 0;
+    x = Math.imul((x >>> ((x >>> 28) + 4)) ^ x, 277803737) >>> 0;
+    return ((x >>> 22) ^ x) >>> 0;
+  };
+  const PN = Math.round(64 * ql), // most slots any chunk draws
+    PCH = 32,
+    plIds = new Float32Array(PCH * PCH * 2 * PN),
+    plNF = new Uint16Array(PCH * PCH),
+    plNC = new Uint16Array(PCH * PCH),
+    canSnap = new Uint8Array(CS * CS * 2);
+  let plBuf = null,
+    plAll = true;
+  // min and max of a texture channel over the 2x2 texels a bilinear lookup at world (x, z) blends
+  const box = (A, S, nc, ch, x, z, sc = 1 / 255) => {
+    const tx = Math.floor((x / 160 + 0.5) * S - 0.5),
+      tz = Math.floor((z / 160 + 0.5) * S - 0.5);
+    let lo = 1e9,
+      hi = -1e9;
+    for (let b = 0; b <= 1; b++)
+      for (let a = 0; a <= 1; a++) {
+        const i = clamp(tx + a, 0, S - 1),
+          j = clamp(tz + b, 0, S - 1),
+          v = A[(j * S + i) * nc + ch] * sc;
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+      }
+    return [lo, hi];
+  };
+  function plantChunk(ci, cj) {
+    const c = (cj + 16) * PCH + ci + 16,
+      o = c * 2 * PN;
+    let nf = 0,
+      nc = 0;
+    const base = hsJ((ci + 4096 + hsJ((cj + 4096) >>> 0)) >>> 0);
+    for (let id = 0; id < PN; id++) {
+      let s = hsJ((id + 4111 + base) >>> 0);
+      const R = () => ((s = hsJ(s)), s * 2.3283064e-10);
+      const x = (ci + R()) * 4,
+        z = (cj + R()) * 4,
+        r3 = R();
+      if (Math.max(Math.abs(x), Math.abs(z)) > 79.05) continue;
+      const cn = box(can, CS, 2, 0, x, z)[1] + 8 / 255,
+        g2r = box(G2, MS, 4, 0, x, z)[1],
+        g2b = box(G2, MS, 4, 2, x, z)[1],
+        ma = box(M, MS, 4, 3, x, z)[0],
+        mx = box(M, MS, 4, 0, x, z)[1],
+        hh = box(HG, HS, 2, 0, x, z, 1)[1];
+      const pf = clamp(clamp(cn * 1.2, 0, 1) * 1.1 + ss(0.6, 0.95, g2r) * 0.34 - 0.12, 0, 1) * (1 - ma) * (hh >= WY + 0.05 - 0.01 ? 1 : 0),
+        pb = ss(0.35, 0.8, g2r * 0.7 + g2b * 0.5) * 0.5 * mx;
+      // the two tests are independent supersets: a slot near the fern bound may still turn out to be a card
+      if (r3 < pf * 0.85 + 0.002) plIds[o + nf++] = id;
+      if (r3 > 1 - pb * 0.5 - 0.002) plIds[o + PN + nc++] = id;
+    }
+    plNF[c] = nf;
+    plNC[c] = nc;
+    for (let j = Math.max(0, cj * 4 + 79); j < Math.min(CS, cj * 4 + 85); j++)
+      for (let i = Math.max(0, ci * 4 + 79); i < Math.min(CS, ci * 4 + 85); i++) canSnap[(j * CS + i) * 2] = can[(j * CS + i) * 2];
+    return o;
+  }
+  // rebuild the chunks whose canopy has grown since their lists were made (shade brings ferns); all of them after a clearing
+  function plantLists() {
+    if (!plBuf) {
+      plBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, plBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, plIds.byteLength, gl.DYNAMIC_DRAW);
+      for (const v of [gP.v, gF.v]) {
+        gl.bindVertexArray(v);
+        gl.enableVertexAttribArray(1);
+        gl.vertexAttribDivisor(1, 1);
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, plBuf);
+    for (let cj = -16; cj < 16; cj++)
+      for (let ci = -16; ci < 16; ci++) {
+        let dirty = plAll;
+        for (let j = Math.max(0, cj * 4 + 79); !dirty && j < Math.min(CS, cj * 4 + 85); j++)
+          for (let i = Math.max(0, ci * 4 + 79); i < Math.min(CS, ci * 4 + 85); i++)
+            if (can[(j * CS + i) * 2] > canSnap[(j * CS + i) * 2] + 4) {
+              dirty = true;
+              break;
+            }
+        if (!dirty) continue;
+        const o = plantChunk(ci, cj);
+        gl.bufferSubData(gl.ARRAY_BUFFER, o * 4, plIds, o, 2 * PN);
+      }
+    plAll = false;
+  }
+  let plCheck = true;
   const rings = Array.from({ length: 8 }, () => [0, 0, -99, 0]);
   let ri = 0;
   function drawPlants() {
@@ -570,8 +787,16 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       up = ss(0.09, 0.24, s) * (1 - 0.8 * ss(0.7, 0.8, s)) * (1 - ss(0.86, 1, s)),
       p = com('plant', C.VP, C.p, -99),
       u = p.u;
+    if (u('uDbg')) gl.uniform1f(u('uDbg'), DB('vsPlant') ? 1 : 0);
     gl.uniform4f(u('uPl'), up, Math.min(1, ss(0.5, 0.64, s) + (1 - ss(0.1, 0.2, s))), ss(0.07, 0.2, s) * (1 - ss(0.6, 0.74, s)), 0);
     gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    const LST = !window.__nolst;
+    if (LST && (plCheck || plAll)) {
+      plantLists();
+      plCheck = false;
+    }
+    gl.uniform1f(u('uLst'), 0);
+    const ub = ss(0.07, 0.2, s) * (1 - ss(0.6, 0.74, s));
     gl.bindVertexArray(gP.v);
     for (let j = -16; j < 16; j++)
       for (let i = -16; i < 16; i++) {
@@ -579,20 +804,60 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
           z = j * 4 + 2,
           d = Math.hypot(x - C.p[0], z - C.p[2]);
         if (Math.hypot(x, z) > 44 || !vis(C.VP, x, pl(x, z) + 0.4, z, 3.2)) continue;
+        if (OCC.hid && OCC.hid.has('p' + i + ',' + j)) continue;
         const n = Math.round((FULL ? 64 : clamp(64 * (1.15 - d / 64), 12, 64)) * ql);
         gl.uniform2i(u('uCh'), i, j);
         // near chunks: ferns as real geometry, the other plants as cards; far chunks: everything as cards
         const nr = FULL || d < 24;
+        if (DB('skPlant')) continue;
+        RD('Plant', 1);
+        if (LST && nr) {
+          // listed slots only: the slot ids ascend, so the first ones under n are this chunk's draw
+          const c = (j + 16) * PCH + i + 16,
+            o = c * 2 * PN,
+            cnt = (b, m) => {
+              let k = 0;
+              while (k < m && plIds[b + k] < n) k++;
+              return k;
+            },
+            nc = ub > 0.04 ? cnt(o + PN, plNC[c]) : 0,
+            nf = up > 0.04 ? cnt(o, plNF[c]) : 0;
+          gl.uniform1f(u('uLst'), 1);
+          if (nc) {
+            gl.bindVertexArray(gP.v);
+            gl.bindBuffer(gl.ARRAY_BUFFER, plBuf);
+            gl.vertexAttribPointer(1, 1, FLT, false, 4, (o + PN) * 4);
+            gl.uniform4f(u('uN'), n, 1, 2, 0);
+            iv('Plant', gP.nv * nc);
+            gl.drawElementsInstanced(gl.TRIANGLES, gP.n, gl.UNSIGNED_SHORT, 0, nc);
+            drawn += (gP.n / 3) * nc;
+          }
+          if (nf) {
+            gl.bindVertexArray(gF.v);
+            gl.bindBuffer(gl.ARRAY_BUFFER, plBuf);
+            gl.vertexAttribPointer(1, 1, FLT, false, 4, o * 4);
+            gl.uniform4f(u('uN'), n, 1, 1, 0);
+            iv('Fern', gF.nv * nf);
+            gl.drawElementsInstanced(gl.TRIANGLES, gF.n, gl.UNSIGNED_SHORT, 0, nf);
+            drawn += (gF.n / 3) * nf;
+          }
+          gl.uniform1f(u('uLst'), 0);
+          RD('Plant', 0);
+          continue;
+        }
+        gl.bindVertexArray(gP.v);
         gl.uniform4f(u('uN'), n, 1, nr ? 2 : 0, 0);
+        iv('Plant', gP.nv * n);
         gl.drawElementsInstanced(gl.TRIANGLES, gP.n, gl.UNSIGNED_SHORT, 0, n);
         drawn += (gP.n / 3) * n;
         if (nr) {
           gl.bindVertexArray(gF.v);
           gl.uniform4f(u('uN'), n, 1, 1, 0);
+          iv('Fern', gF.nv * n);
           gl.drawElementsInstanced(gl.TRIANGLES, gF.n, gl.UNSIGNED_SHORT, 0, n);
           drawn += (gF.n / 3) * n;
-          gl.bindVertexArray(gP.v);
         }
+        RD('Plant', 0);
       }
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     const g = ss(0.49, 0.57, s) * (1 - ss(0.71, 0.76, s)) * (1 - W.cover);
@@ -622,6 +887,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }),
     impZ = [];
   function bakeWood() {
+    if (window.__nobake) return;
     const f = gl.createFramebuffer(),
       r = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, r);
@@ -845,6 +1111,14 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
   };
 
   // ----- one frame
+  // measurement: bounds that never decide, so every point takes all six taps
+  const shmOff = (() => {
+    const t = gl.createTexture();
+    bt(18, t);
+    gl.texImage2D(T2, 0, gl.RG32F, 1, 1, 0, gl.RG, FLT, new Float32Array([-1, 2]));
+    for (const a of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(T2, a, gl.NEAREST);
+    return t;
+  })();
   function bindAll() {
     bt(11, null);
     bt(0, pano[pa].t);
@@ -876,6 +1150,10 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gpuT = {};
   let gpuCur = null;
   const gpuMark = (n) => {
+    if (gl.isGPU) {
+      if (window.__gpuprof) gl._mark(n);
+      return;
+    }
     if (!TQ || !window.__gpuprof) return;
     if (gpuCur) {
       gl.endQuery(TQ.TIME_ELAPSED_EXT);
@@ -904,6 +1182,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     fr++;
     drawn = 0;
     PRO = {};
+    for (const k in INV) delete INV[k];
     C = camera(RW / RH);
     for (const t of trees) t.gc = grow(t, S.T);
     for (const t of far) t.gc = t.g;
@@ -930,15 +1209,15 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.6, 2);
     const le = add(C.p, E.L, 1);
-    if (lum(E.LE) > 0.004) {
+    if (lum(E.LE) > 0.004 && !DB('noSh')) {
       for (const k of S1n ? [0, 1] : [0]) {
         gl.viewport(k * SZ, 0, SZ, SZ);
         gl.scissor(k * SZ, 0, SZ, SZ);
         gl.clear(gl.DEPTH_BUFFER_BIT);
         const m = k ? S1n : S0;
-        drawTrees(trees, m, le, -99, true, k ? 2.6 : 1.6, null, k ? S0 : null);
-        drawTrees(far, m, le, -99, true, k ? 5 : 3, null, k ? S0 : null);
-        drawSolid(m, le, -99, true);
+        if (!DB('shT')) drawTrees(trees, m, le, -99, true, k ? 2.6 : 1.6, null, k ? S0 : null);
+        if (!DB('shF')) drawTrees(far, m, le, -99, true, k ? 5 : 3, null, k ? S0 : null);
+        if (!DB('shS')) drawSolid(m, le, -99, true);
       }
     }
     mark('shadow');
@@ -946,6 +1225,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     S1n = null;
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    if (lum(E.LE) > 0.004 && !DB('noSh') && !DB('noSB')) shadowBounds();
+    bt(18, DB('noShM') ? shmOff : shm[1].t);
     const pond =
       vis(C.VP, PC[0], WY, PC[1], 5.2) ||
       BROOK.some((L) => {
@@ -955,7 +1236,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         }
         return false;
       });
-    if (pond) {
+    if (pond && !DB('noRf')) {
       const R = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 2 * WY, 0, 1]),
         VP = mm(C.VP, R),
         eye = [C.p[0], 2 * WY - C.p[1], C.p[2]];
@@ -963,9 +1244,9 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.viewport(0, 0, tg.rf.w, tg.rf.h);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      drawSolid(VP, eye, WY + 0.005, false);
-      drawTrees(trees, VP, eye, WY, false, 2.4);
-      drawWood(VP, eye, WY, 1);
+      if (!DB('rfS')) drawSolid(VP, eye, WY + 0.005, false);
+      if (!DB('rfT')) drawTrees(trees, VP, eye, WY, false, 2.4);
+      if (!DB('rfW')) drawWood(VP, eye, WY, 1);
       drawSky(1);
       bt(7, tg.rf.t);
       gl.generateMipmap(T2);
@@ -979,25 +1260,26 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.colorMask(true, true, true, false);
     // opaque occluders first and the heavy ground shader after them, so ground hidden by grass and plants is
     // rejected by the depth test instead of shaded
-    drawTrees(trees, C.VP, C.p, -99, false, 1);
+    if (!DB('noTrees')) drawTrees(trees, C.VP, C.p, -99, false, 1);
     mark('trees');
     drawGrass();
     mark('grass');
     drawPlants();
     mark('plants');
-    drawSolid(C.VP, C.p, -99, false);
+    if (!DB('noSolid')) drawSolid(C.VP, C.p, -99, false);
     mark('solid');
-    drawTrees(far, C.VP, C.p, -99, false, 1.4);
+    if (!DB('noEdge')) drawTrees(far, C.VP, C.p, -99, false, 1.4);
     mark('edge');
-    drawWood(C.VP, C.p, -99);
+    if (!DB('noWood')) drawWood(C.VP, C.p, -99);
     gl.colorMask(true, true, true, true);
-    drawSky(0);
+    if (!DB('noSky')) drawSky(0);
     mark('wood');
-    if (pond) drawWater();
+    if (window.__occq) occQuery();
+    if (pond && !DB('noWater')) drawWater();
     mark('sky+water');
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, tg.ms);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tg.col.f);
-    gl.blitFramebuffer(0, 0, RW, RH, 0, 0, RW, RH, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    if (!DB('noBlit')) gl.blitFramebuffer(0, 0, RW, RH, 0, 0, RW, RH, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     gl.disable(gl.DEPTH_TEST);
     const pu = (u) => {
       const A = -(700 + 0.12) / (700 - 0.12),
@@ -1016,9 +1298,37 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     const E0 = E.exp * ad;
     bt(11, tg.dep);
     bt(8, tg.col.t);
-    quad(PG.gi, tg.gi, pu);
+    const GP = !window.__noPyr;
+    if (GP) {
+      tg.pl.forEach((d, l) => {
+        for (const t of [tg.zp, tg.cp]) {
+          bt(l ? (t === tg.zp ? 19 : 20) : 0, t);
+          gl.texParameteri(T2, gl.TEXTURE_BASE_LEVEL, Math.max(0, l - 1));
+          gl.texParameteri(T2, gl.TEXTURE_MAX_LEVEL, Math.max(0, l - 1));
+        }
+        if (!l) {
+          bt(19, null);
+          bt(20, null);
+        }
+        quad(PG.pyr, d, (u) => gl.uniform1f(u('uLv'), l - 1));
+      });
+      for (const [t, k] of [
+        [tg.zp, 19],
+        [tg.cp, 20],
+      ]) {
+        bt(k, t);
+        gl.texParameteri(T2, gl.TEXTURE_BASE_LEVEL, 0);
+        gl.texParameteri(T2, gl.TEXTURE_MAX_LEVEL, 5);
+      }
+      bt(0, pano[pa].t);
+    }
+    if (!DB('noGi'))
+      quad(PG.gi, tg.gi, (u) => {
+        pu(u);
+        gl.uniform1f(u('uPyr'), GP ? (window.__pyrK ?? 5) : 99);
+      });
     mark('resolve+gi');
-    quad(PG.vol, tg.vol, (u) => {
+    if (!DB('noVol')) quad(PG.vol, tg.vol, (u) => {
       pu(u);
       gl.uniformMatrix4fv(u('uS0'), false, S0);
       gl.uniformMatrix4fv(u('uS1'), false, S1);
@@ -1031,7 +1341,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     mark('vol');
     bt(9, tg.gi.t);
     bt(10, tg.vol.t);
-    quad(PG.comp, tg.cmp, (u) => {
+    if (!DB('noComp')) quad(PG.comp, tg.cmp, (u) => {
       pu(u);
       gl.uniform3fv(u('uLE'), E.LE);
       gl.uniform1f(u('uGI'), S_gi);
@@ -1040,7 +1350,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     const nh = 1 - hi;
     bt(8, tg.cmp.t);
     bt(9, tg.h[hi].t);
-    quad(PG.taa, tg.h[nh], (u) => {
+    if (!DB('noTaa')) quad(PG.taa, tg.h[nh], (u) => {
       pu(u);
       gl.uniform1f(u('uExp'), E0);
       gl.uniformMatrix4fv(u('uPV'), false, PVP || C.VN);
@@ -1100,7 +1410,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }
     mark('particles');
     const src0 = src;
-    tg.dn.forEach((d, i) => {
+    if (!DB('noBloom')) tg.dn.forEach((d, i) => {
       bt(8, src.t);
       quad(PG.down, d, (u) => {
         gl.uniform1f(u('uTh'), i ? 0 : E0);
@@ -1108,7 +1418,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       src = d;
     });
     let hb = tg.dn[5];
-    for (let i = 4; i >= 0; i--) {
+    for (let i = 4; i >= 0 && !DB('noBloom'); i--) {
       bt(8, hb.t);
       bt(9, tg.dn[i].t);
       quad(PG.up, tg.up[i], () => {});
@@ -1116,7 +1426,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }
     bt(8, src0.t);
     bt(9, hb.t);
-    quad(PG.final, null, (u) => {
+    if (!DB('noFinal')) quad(PG.final, null, (u) => {
       gl.uniform1f(u('uExp'), E0);
       gl.uniform1f(u('uFr'), TEST ? 1 : fr);
       gl.uniform1f(u('uSh2'), 1.8 + 2 * (1 - rs)); // light sharpening to offset TAA softness
@@ -1128,6 +1438,64 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     });
     mark('bloom+final');
     gpuMark('end');
+    if (gl.isGPU) gl.flush();
+  }
+  // ---- TEMP occlusion experiment
+  const OCC = { hid: null, q: [] };
+  let OP = null;
+  function occQuery() {
+    if (!OP) {
+      const mk = (t, src) => { const sh = gl.createShader(t); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; };
+      OP = gl.createProgram();
+      gl.attachShader(OP, mk(gl.VERTEX_SHADER, `#version 300 es
+uniform mat4 uVP;uniform vec3 uA,uB;const int ix[36]=int[36](0,1,3,0,3,2,4,6,7,4,7,5,0,4,5,0,5,1,2,3,7,2,7,6,0,2,6,0,6,4,1,5,7,1,7,3);
+void main(){int c=ix[gl_VertexID];gl_Position=uVP*vec4(mix(uA,uB,vec3(c&1,(c>>1)&1,(c>>2)&1)),1.);}`));
+      gl.attachShader(OP, mk(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;out vec4 o;void main(){o=vec4(1);}`));
+      gl.linkProgram(OP);
+    }
+    gl.useProgram(OP);
+    gl.uniformMatrix4fv(gl.getUniformLocation(OP, 'uVP'), false, C.VP);
+    const la = gl.getUniformLocation(OP, 'uA'), lb2 = gl.getUniformLocation(OP, 'uB');
+    gl.depthMask(false); gl.colorMask(false, false, false, false); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE);
+    gl.bindVertexArray(VA0);
+    const items = [];
+    for (const t of [...trees, ...far]) {
+      const g = t.gc; if (g <= 0.004) continue;
+      const h = SP[t.k].H * g * t.sc, r = h * 0.62 + 0.4;
+      items.push([t, [t.x - r, t.y - 0.6, t.z - r], [t.x + r, t.y + h * 1.1 + 0.3, t.z + r], SP[t.k]]);
+    }
+    for (let j = -20; j < 20; j++) for (let i = -20; i < 20; i++) {
+      const x0 = i * 4, z0 = j * 4; let lo = 1e9, hi = -1e9;
+      for (let a = 0; a <= 4; a += 1) for (let b = 0; b <= 4; b += 1) { const y = pl(x0 + a, z0 + b); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+      items.push(['g' + i + ',' + j, [x0 - 0.6, lo - 0.3, z0 - 0.6], [x0 + 4.6, hi + 1.8, z0 + 4.6]]);
+      items.push(['p' + i + ',' + j, [x0 - 0.8, lo - 0.3, z0 - 0.8], [x0 + 4.8, hi + 2.4, z0 + 4.8]]);
+    }
+    OCC.q = [];
+    for (const [k, A, B, q] of items) {
+      if (C.p[0] > A[0] && C.p[0] < B[0] && C.p[1] > A[1] && C.p[1] < B[1] && C.p[2] > A[2] && C.p[2] < B[2]) continue;
+      const qq = gl.createQuery();
+      gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, qq);
+      gl.uniform3fv(la, A); gl.uniform3fv(lb2, B);
+      gl.drawArrays(gl.TRIANGLES, 0, 36);
+      gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+      OCC.q.push([k, qq, q]);
+    }
+    gl.depthMask(true); gl.colorMask(true, true, true, true);
+  }
+  function occPoll() {
+    const hid = new Set(); let nt = 0, ht = 0, ng = 0, hg = 0, np = 0, hp = 0, pend = 0;
+    for (const [k, q] of OCC.q) {
+      if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) { pend++; continue; }
+      const v = gl.getQueryParameter(q, gl.QUERY_RESULT);
+      const isT = typeof k !== 'string', isG = !isT && k[0] === 'g';
+      if (isT) nt++; else if (isG) ng++; else np++;
+      if (!v) { hid.add(k); if (isT) ht++; else if (isG) hg++; else hp++; }
+      gl.deleteQuery(q);
+    }
+    OCC.q = [];
+    OCC.hid = hid;
+    return { pend, trees: [ht, nt], grass: [hg, ng], plants: [hp, np] };
   }
   let S1n = null,
     pbo = null,
@@ -1250,8 +1618,16 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       return PRO;
     },
     get gpu() {
-      return gpuT;
+      return gl.isGPU ? gl.gpuT : gpuT;
     },
     meter: () => [meterG, ad],
+    occPoll,
+    get inv() {
+      return { ...INV };
+    },
+    occClear: () => { OCC.hid = null; },
+    get dbgTex() {
+      return { tS, SZ, tg, pano, pa, tX, SW, SH, tH, tM, tC, tG2, tI, tx, shm };
+    },
   };
 }

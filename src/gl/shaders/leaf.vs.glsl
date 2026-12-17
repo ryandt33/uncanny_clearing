@@ -1,9 +1,18 @@
-layout(location=0)in vec3 aL;layout(location=1)in vec4 aP;layout(location=2)in vec4 aD;layout(location=3)in float aE;
+layout(location=0)in vec4 aL;layout(location=1)in vec4 aP0;layout(location=2)in vec4 aD0;layout(location=3)in float aE0;
+// four clusters per instance (copy index in aL.w): a lone 12–100 vertex leaf or twig mesh leaves most of the GPU's
+// vertex batch idle, so instancing them one by one cost about twice their real work
+layout(location=4)in vec4 aP1;layout(location=5)in vec4 aD1;layout(location=6)in float aE1;
+layout(location=7)in vec4 aP2;layout(location=8)in vec4 aD2;layout(location=9)in float aE2;
+layout(location=10)in vec4 aP3;layout(location=11)in vec4 aD3;layout(location=12)in float aE3;uniform vec2 uMC;
 uniform vec4 uTr,uTg,uLf,uSp;uniform vec2 uBl;uniform float uTwig;uniform float uLife,uH,uKS,uDrp,uNd,uKn;uniform vec3 uTh; // uTh: thinning kc, first cluster, stride // uLf: len,width,amount,autumn ; uSp: count,twig,size,type
 out vec3 vP,vN;out vec2 vU;out vec4 vC;flat out float vTy;
 // keep a rank-rk element at thinning k (1 = keep all): fades out over a band that opens from zero width as k leaves 1
 float thin(float rk,float k){float e=1./max(k,1.),w=.2*e*min((k-1.)*4.,1.)+1e-5;return 1.-smoothstep(e-w,e,rk);}
-void main(){float g=uTg.x,rn=aD.w*.5+.5;float a=g-aP.w;
+uniform float uDbg;
+void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;return;}
+ int cp=int(aL.w+.5);vec4 aP=aP0,aD=aD0;float aE=aE0;if(cp==1){aP=aP1;aD=aD1;aE=aE1;}else if(cp==2){aP=aP2;aD=aD2;aE=aE2;}else if(cp==3){aP=aP3;aD=aD3;aE=aE3;}
+ float ci=float(gl_InstanceID)*uMC.x+aL.w;if(ci>=uMC.y){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;return;}
+ float g=uTg.x,rn=aD.w*.5+.5;float a=g-aP.w;
  float s=smoothstep(0.,.02,a)*(1.-smoothstep(uLife-.06,uLife,a))*(1.-smoothstep(aE-.05,aE,g));
  if(uTwig>.5){s=smoothstep(0.,.03,a)*(1.-smoothstep(uLife-.12,uLife-.04,a))*(1.-smoothstep(aE-.05,aE,g));if(s<.02||fract(rn*77.7)>.46){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;return;}
   vec3 d=normalize(aD.xyz);vec3 x=normalize(cross(d,abs(d.y)<.9?vec3(0,1,0):vec3(1,0,0))),z=cross(d,x);float j=aL.z,K=s*uKS,h=fract(rn*57.3+j*.37),az=j*2.4+rn*31.;vec3 sd=x*cos(az)+z*sin(az);vec3 b=aP.xyz,ax=d;float Ln=uSp.y*1.15*K;
@@ -28,7 +37,7 @@ void main(){float g=uTg.x,rn=aD.w*.5+.5;float a=g-aP.w;
   float rf=length(q/vec3(.34,.4,.34))/(uH*g);vU=vec2(t,aL.y);vC=vec4(hm,smoothstep(.15,1.05,rf)*.62+.38,rn,0.);vTy=10.;gl_Position=uVP*vec4(vP,1);return;}
  float i=aL.z,ri=fract(rn*91.7+i*.618);float keep=uLf.z*1.15;float fl=step(ri,uBl.x);
  s*=max(smoothstep(ri*1.1-.1,ri*1.1+.04,keep),fl);
- {uint c=uint(uTh.y+float(gl_InstanceID)*uTh.z+.5);c=((c&0x5555u)<<1)|((c>>1)&0x5555u);c=((c&0x3333u)<<2)|((c>>2)&0x3333u);c=((c&0x0F0Fu)<<4)|((c>>4)&0x0F0Fu);c=((c&0x00FFu)<<8)|((c>>8)&0x00FFu);
+ {uint c=uint(uTh.y+ci*uTh.z+.5);c=((c&0x5555u)<<1)|((c>>1)&0x5555u);c=((c&0x3333u)<<2)|((c>>2)&0x3333u);c=((c&0x0F0Fu)<<4)|((c>>4)&0x0F0Fu);c=((c&0x00FFu)<<8)|((c>>8)&0x00FFu);
   float rk=float(c&0xFFFFu)/65536.,kc=max(uTh.x,1.);s*=thin(rk,kc);} // distant clusters: bit-reversed rank matches the CPU stride
  s*=mix(1.,smoothstep(.10,.38,aP.y/max(uH*g,.05)+.25*ri),1.-smoothstep(.3,.65,g)); // a young tree's lower stem is bare
  if(s<.01){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;return;}
