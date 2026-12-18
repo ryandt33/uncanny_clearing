@@ -9,7 +9,7 @@ import { treeBounds } from './treeShadows';
 
 // Static meshes: ground and props, instanced grass/plant/flower/mushroom cards, leaf and twig cards,
 // baked-wood billboards, and tree meshes grown on first use and cached by species and variant.
-export function createGeometry(gl, { buf, attr, vao }, solid) {
+export function createGeometry(gl, { buf, attr, vao }, solid, low) {
   const FLT = gl.FLOAT;
   const vSolid = vao(() => {
     buf(solid.V);
@@ -297,7 +297,7 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
     const { vertices, indices, ranges } = tubeRanges(g);
     m.v = tubeVao(vertices, indices);
     m.ranges = ranges;
-    const strips = !owner && !window.__dbg?.noBranchStrips && branchStrips(g);
+    const strips = !low && !owner && !window.__dbg?.noBranchStrips && branchStrips(g);
     if (strips) {
       const bytes = strips.indices.BYTES_PER_ELEMENT;
       m.strips = { v: tubeVao(strips.vertices, strips.indices), ranges: strips.ranges,
@@ -373,6 +373,9 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
       alien = null;
     }
     if (floraKey && !alien) alien = { key: floraKey, cache: {}, arrays: [], buffers: [] };
+    // Low reuses the mesh grown for each species during the woodland bake.
+    // Rotation, size, age and wind phase still vary per tree.
+    if (low) i = 0;
     const cache = alien ? alien.cache : earth;
     return (cache[k + i] ??= upload(growTree(1000 + i * 37 + k.length * 311 + k.charCodeAt(0), k, !window.__dbg?.noBranchFairing), k, alien));
   };

@@ -1,16 +1,17 @@
 import { LOWSKY } from '../core/flags';
 
-export function materialSize(gl) {
+export function materialSize(gl, low) {
+  if (low) return 512;
   return !LOWSKY && gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 8192 ? 2048 : 1024;
 }
 
 // Textures painted once on the GPU at startup, the sky panoramas and the shadow atlas.
-export function createTextures(gl, { PG, h, bark = [] }) {
+export function createTextures(gl, { PG, h, low, bark = [] }) {
   const { tex, fbo, bt, VA0 } = h,
     AN = gl.getExtension('EXT_texture_filter_anisotropic');
   // scanned and procedural bark and soil, as tiling textures with mip levels
   // painted at 2048² where the GPU allows (about 0.6 GB for the three arrays), 1024² / 512² on small devices
-  const TR = materialSize(gl), HI = TR === 2048;
+  const TR = materialSize(gl, low), HI = TR === 2048;
   const tX = gl.createTexture();
   bt(6, tX, gl.TEXTURE_2D_ARRAY);
   gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(TR) + 1, gl.RGBA8, TR, TR, 11);
@@ -74,7 +75,7 @@ export function createTextures(gl, { PG, h, bark = [] }) {
     return t;
   };
   const normals = arr(17, TR, TR, Math.log2(TR) + 1, 11, 'nrm'); // layer 10: bark grit
-  const LR = HI ? 2048 : 512;
+  const LR = low ? 256 : HI ? 2048 : 512;
   const leaves = arr(16, LR, LR, Math.log2(LR) + 1, 6, 'lf');
   function filtering(limit = 16) {
     if (!AN) return;
@@ -107,10 +108,10 @@ export function createTextures(gl, { PG, h, bark = [] }) {
     }
   }
   // sky panoramas: two shown, one being painted
-  const SW = LOWSKY ? 1024 : 2048,
+  const SW = low ? 512 : LOWSKY ? 1024 : 2048,
     SH = SW / 2,
     pano = [0, 1, 2].map(() => {
-      const t = tex(SW, SH, gl.RGBA16F, 0, 0, null, { mip: SW === 2048 ? 11 : 10, rep: 1 });
+      const t = tex(SW, SH, gl.RGBA16F, 0, 0, null, { mip: Math.log2(SW), rep: 1 });
       return { t, f: fbo(t) };
     });
   return { scanned, oakV, filtering, tX, tN3, pano, SW, SH };

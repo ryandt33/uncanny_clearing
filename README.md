@@ -16,13 +16,22 @@ npm run format
 
 ## Graphics quality
 
-Open **More → Quality** to switch presets. Desktop rendering keeps the main scene, depth, temporal history and output at the display's pixel resolution, up to 2× device pixel ratio. The selection is saved in this browser.
+Open **More → Quality** to switch presets. Except on Low, desktop rendering keeps the main scene, depth, temporal history and output at the display's pixel resolution, up to 2× device pixel ratio. Desktop selections are saved in this browser.
 
-- **Performance** is the default on Apple WebGPU. It targets 30 fps on this M1 Pro. It uses temporal antialiasing, reduces distant vegetation detail and budgets fewer pixels for shadows, reflections and indirect lighting. A stationary camera can reuse the reflection for one frame.
+- **Low** starts automatically on devices with a coarse primary pointer, even after a higher setting was saved. It starts near 320,000 internal pixels or fewer, uses single sampling and smaller shadows, and adapts resolution as frame times settle. Low launches use smaller material and sky textures and one shared mesh per tree species. Changing quality during a session keeps these startup assets until reload.
+- **Performance** is the default on Apple WebGPU desktops. It targets 30 fps on this M1 Pro. It uses temporal antialiasing, reduces distant vegetation detail and budgets fewer pixels for shadows, reflections and indirect lighting. A stationary camera can reuse the reflection for one frame.
 - **Balanced** keeps more foliage detail and higher resolution lighting and reflections.
-- **Ultra** keeps the original four-sample rendering on WebGPU and is the default elsewhere. WebGL2 retains its supported multisampling on all presets.
+- **Ultra** keeps the original four-sample rendering on WebGPU and is the default elsewhere. WebGL2 retains its supported multisampling except on Low.
 
-For a single launch, append `?quality=performance`, `?quality=balanced` or `?quality=ultra`. Fast years can still cost more during leaf fall and snowfall. On Performance and Balanced, the 15 s and 4 s settings combine snow and leaf updates over the elapsed calendar interval. The clock keeps its selected speed.
+For a single launch, append `?quality=low`, `?quality=performance`, `?quality=balanced` or `?quality=ultra`. Fast years can still cost more during leaf fall and snowfall. On Performance and Balanced, the 15 s and 4 s settings combine snow and leaf updates over the elapsed calendar interval. The clock keeps its selected speed.
+
+## Mobile startup diagnostics
+
+Open `?quality=low&debug` and expand **Meadow diagnostics** to check the renderer, startup stages, internal resolution, frame rate and estimated material texture memory. JavaScript heap usage appears when the browser exposes it. Neither figure measures total GPU memory. Add `&gl` to test WebGL2.
+
+After a crash open `?report` on the same site in the same browser. The report opens without loading the engine. **Copy report** copies the last two recorded starts. Touch devices, Low launches and debug sessions save checkpoints locally when browser storage is available. A checkpoint indicates progress, not proof of the crash cause.
+
+With the dev server running, `node tools/bench/mobile.mjs` exercises the default backend and WebGL2 in a touch viewport on the host GPU. Supply a different server URL as the first argument if needed.
 
 ## Test on an M1 MacBook
 

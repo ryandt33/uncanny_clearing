@@ -329,3 +329,28 @@ input[type='range'] {
   min-width: max-content;
   white-space: nowrap;
 }
+
+#diagnostics {
+  position: fixed;
+  z-index: 10;
+  top: max(8px, env(safe-area-inset-top));
+  left: 8px;
+  max-width: min(92vw, 440px);
+  max-height: 75dvh;
+  overflow: auto;
+  background: #131811f5;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 13px;
+  touch-action: pan-y;
+}
+#diagnostics:not([open]) { top: calc(76px + env(safe-area-inset-top)); }
+#diagnostics summary { cursor: pointer; }
+#diagnostics button { margin: 10px 0; }
+#diagnostics pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}

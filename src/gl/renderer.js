@@ -19,12 +19,12 @@ import { createField } from './field';
 import { plantSlots } from './plantSlots';
 import { treeShadowTest } from './treeShadows';
 import { createShootCull } from './shootCull';
-import { initialQuality, profiles } from './quality';
+import { profiles } from './quality';
 import { createShadowAtlas } from './textures';
 
 // Owns every GPU resource that changes with the frame: ground and canopy maps, render targets,
 // the shadow cascades, the sky painter, the draw passes and the post chain. One render() per frame.
-export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
+export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground, quality }) {
   const FLT = gl.FLOAT,
     HF = gl.HALF_FLOAT,
     T2 = gl.TEXTURE_2D;
@@ -32,7 +32,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     { tX, tN3, pano, SW, SH } = tx,
     { MS, M, G2, HG } = ground;
   const { vSolid, nSolid, gA, gB, gC, gP, gF, shr, flw, vQ, mesh, impV, impVE, nImp, nImpE, PBA } = geo;
-  let quality = initialQuality(gl, TEST);
+  const lowStart = quality === 'low';
   let budget = profiles[quality], optimized = quality !== 'ultra';
   tx.filtering(budget.anisotropy);
   let { SZ, tS, fSh, compactDepth } = createShadowAtlas(gl, h, budget.shadows);
@@ -126,6 +126,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
   // the water's flow field (world/flow.js): brooks and pond, read by water.fs
   const tFl = tex(FLOW_W, FLOW_H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, FLOW);
   // shore pebble cover (world/pebbles.js): the ground draws its pebble texture from it only past the stones' reach
+  const terrainCount = solid.nt;
   const shore = buildShoreMap(solid.V, gl.getParameter(gl.MAX_TEXTURE_SIZE));
   const tPd = tex(shore.w, shore.h, gl.R8, gl.RED, gl.UNSIGNED_BYTE, shore.data);
   const tDn = tex(SV.AT, SV.AT, gl.R8, gl.RED, gl.UNSIGNED_BYTE, null);
@@ -202,18 +203,23 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
   let RW = 0,
     RH = 0,
     rs = COARSE && !TEST ? 0.75 : 1,
-    ql = window.__ql ?? (COARSE && !TEST ? 0.55 : TEST ? 0.85 : 1.15),
+    ql = window.__ql ?? (lowStart ? 0.4 : COARSE && !TEST ? 0.55 : TEST ? 0.85 : 1.15),
     // FULL: everything is drawn at its highest detail at every distance, so nothing changes as the camera approaches
-    FULL = window.__full ?? !COARSE,
+    FULL = window.__full ?? (!COARSE && !lowStart),
     tg = null;
   const maxSamples = Math.min(4, Math.max(...gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES), 0));
-  let SAMP = gl.isGPU ? budget.samples : maxSamples;
+  let SAMP = (gl.isGPU || quality === 'low') ? budget.samples : maxSamples;
   function setQuality(name) {
     if (name === quality || !Object.hasOwn(profiles, name)) return;
+    if (name === 'low' || quality === 'low') {
+      rs0 = 0;
+      ql = name === 'low' ? 0.4 : COARSE ? 0.55 : 1.15;
+      FULL = name !== 'low' && !COARSE;
+    }
     quality = name;
     budget = profiles[name];
     optimized = quality !== 'ultra';
-    SAMP = gl.isGPU ? budget.samples : maxSamples;
+    SAMP = (gl.isGPU || quality === 'low') ? budget.samples : maxSamples;
     tx.filtering(budget.anisotropy);
     gl.deleteTexture(tS);
     gl.deleteFramebuffer(fSh);
@@ -226,7 +232,11 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     pendingSV = null;
     pebbleCamera = null;
     ({ SZ, tS, fSh, compactDepth } = createShadowAtlas(gl, h, budget.shadows));
-    if (tg) targets(RW, RH);
+    if (tg) {
+      const old = tg;
+      size();
+      if (tg === old) targets(RW, RH);
+    }
   }
   function targets(w, h) {
     if (tg) {
@@ -252,7 +262,9 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       R = (f, s, n, w, h) => {
         const r = gl.createRenderbuffer();
         gl.bindRenderbuffer(gl.RENDERBUFFER, r);
-        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, f, w, h);
+        // WebGL can round a request for one sample up to four.
+        if (!gl.isGPU && n === 1) gl.renderbufferStorage(gl.RENDERBUFFER, f, w, h);
+        else gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, f, w, h);
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, s, gl.RENDERBUFFER, r);
         o.rb.push(r);
       };
@@ -988,7 +1000,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.uniform3fv(u('uLc'), [0.2, 0.108, 0.042]); // freshly fallen leaves; the ledger browns and darkens them
     }
     gl.bindVertexArray(vSolid);
-    if (!includeGround) gl.drawElements(gl.TRIANGLES, nSolid - solid.nt, gl.UNSIGNED_INT, solid.nt * 4);
+    if (!includeGround) gl.drawElements(gl.TRIANGLES, nSolid - terrainCount, gl.UNSIGNED_INT, terrainCount * 4);
     else gl.drawElements(gl.TRIANGLES, nSolid, gl.UNSIGNED_INT, 0);
   }
   function drawSky(mir) {
@@ -1194,7 +1206,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }
   }
   // ----- the wood beyond: every species photographed from eight sides, with and without leaves
-  const IC = LOWSKY && !TEST ? 160 : 320,
+  const IC = lowStart ? 96 : LOWSKY && !TEST ? 160 : 320,
     tI = [0, 1].map((i) => {
       const t = gl.createTexture();
       bt(14 + i, t, gl.TEXTURE_2D_ARRAY);
@@ -1212,6 +1224,10 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }),
     impZ = [];
   function bakeWood() {
+    const steps = bakeSteps();
+    while (!steps.next().done) { /* synchronous desktop bake */ }
+  }
+  function* bakeSteps() {
     if (window.__nobake) return;
     impZ.length = 0;
     const f = gl.createFramebuffer(),
@@ -1227,7 +1243,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.depthFunc(gl.LEQUAL);
-    IK.forEach((k, L) => {
+    for (const [L, k] of IK.entries()) {
       const q = SP[k],
         g = 0.95,
         H = q.H * g * 1.1,
@@ -1268,7 +1284,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
           drawTrees([t], VP, [F[0] * 3, H * 0.5, F[2] * 3], -99, false, 0.01, Rt);
         }
       }
-    });
+      yield L;
+    }
     E.season = os;
     W.wind = ow;
     for (const i of [0, 1]) {
@@ -1594,6 +1611,9 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gpuMark(n);
   };
   function render() {
+    frameSteps(false).next();
+  }
+  function* frameSteps(staged) {
     // an alien world's own tree species (sim/alien.js xenoFlora): regrow lazily (the mesh pool is keyed by flora) and
     // re-bake the distant impostors from the new trees
     if (applyFlora(xenoFlora())) {
@@ -1661,6 +1681,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       }
     }
     mark('shadow');
+    if (staged) yield 'Painting reflections';
     if (S1n) S1 = S1n;
     S1n = null;
     gl.disable(gl.SCISSOR_TEST);
@@ -1700,7 +1721,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }
     // With a stationary camera reuse the mirror for at most one frame.
     // Ripples, wakes and surface lighting update on every frame.
-    const reuse = still && quality === 'performance' &&
+    const reuse = still && (quality === 'performance' || quality === 'low') &&
       tg.lastMirror === fr - 1 && Math.abs(S.T - tg.refTime) <= 0.01 && W.fl < 0.01;
     if (reflect && !demand && !reuse) {
       mirror();
@@ -1708,6 +1729,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       tg.refTime = S.T;
     }
     mark(demand ? 'bounds' : 'reflect');
+    if (staged) yield 'Drawing the meadow';
     // WebGPU can write resolved colour at the end of each scene pass. The
     // opaque pass resolves into cmp if the water needs to sample it. That keeps
     // the water's own resolve destination separate until refraction is done.
@@ -1784,6 +1806,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       drawWater(inline || tg.single ? tg.cmp.t : tg.col.t);
     }
     mark('sky+water');
+    if (staged) yield 'Lighting the meadow';
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, tg.ms);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tg.col.f);
     if (!DB('noBlit')) {
@@ -1893,6 +1916,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.uniform1f(u('uMixK'), hist ? Math.max(1 / (hist + 1), TEST && !window.__live && !window.__bench ? 0.04 : 0.12) : 1);
     });
     mark('comp+taa');
+    if (staged) yield 'Finishing the view';
     hi = nh;
     hist++;
     PVP = C.VN;
@@ -2089,18 +2113,19 @@ precision highp float;out vec4 o;void main(){o=vec4(1);}`));
   let rsLo = 0.6,
     rs0 = 0;
   function size() {
-    const dp = Math.min(devicePixelRatio || 1, 2),
+    const low = quality === 'low';
+    const dp = Math.min(devicePixelRatio || 1, low ? 1.5 : 2),
       w = Math.max(64, (innerWidth * dp) | 0),
       h = Math.max(64, (innerHeight * dp) | 0);
-    if (cv.width !== w || cv.height !== h) {
+    if (!rs0 || cv.width !== w || cv.height !== h) {
       cv.width = w;
       cv.height = h;
       const px = w * h;
-      // desktop renders at native resolution, always: no render scaling at any size
-      rsLo = COARSE ? clamp(Math.sqrt(1.7e6 / px), 0.5, 1) : 1;
-      if (!rs0) {
+      // Reset the Low pixel budget on rotation or viewport changes.
+      rsLo = low ? Math.min(0.6, Math.sqrt(180000 / px)) : COARSE ? clamp(Math.sqrt(1.7e6 / px), 0.5, 1) : 1;
+      if (!rs0 || low) {
         rs0 = 1;
-        rs = COARSE ? clamp(Math.sqrt(3.2e6 / px), 0.5, 1) : 1;
+        rs = low ? Math.min(0.75, Math.sqrt(320000 / px)) : COARSE ? clamp(Math.sqrt(3.2e6 / px), 0.5, 1) : 1;
       }
     }
     const a = Math.max(48, (w * rs) | 0),
@@ -2109,6 +2134,15 @@ precision highp float;out vec4 o;void main(){o=vec4(1);}`));
   }
   // trade resolution and density against frame time
   function adapt(avg, nf) {
+    if (quality === 'low') {
+      // Leave time for retired targets to drain before allocating larger ones.
+      if (nf % 60 === 0) {
+        const cap = Math.min(1, Math.sqrt(600000 / (cv.width * cv.height)));
+        if (avg > 35) rs = Math.max(rsLo, rs - 0.08);
+        else if (avg < 20 && nf % 240 === 0) rs = Math.min(cap, rs + 0.05);
+      }
+      return;
+    }
     if (!COARSE) return;
     if (nf % 40 === 0 && nf > 60) {
       // Density (ql) is left alone while running so plants and leaves never pop in or out mid-scene.
@@ -2145,8 +2179,16 @@ precision highp float;out vec4 o;void main(){o=vec4(1);}`));
     adapt,
     skyStep,
     render,
+    frameSteps,
     skyAll,
     bakeWood,
+    bakeSteps,
+    skySlice() {
+      if (!skyBand(SH / 8)) return false;
+      skM = 1;
+      return true;
+    },
+    get resolution() { return [RW, RH]; },
     targets,
     clearing,
     ripple,

@@ -2,6 +2,10 @@
 // final pass at the display's pixel resolution. Budget secondary views and
 // subpixel geometry separately from the foreground.
 export const profiles = {
+  low: {
+    samples: 1, shadows: 1024, reflection: 6, lighting: 5,
+    anisotropy: 1, edge: 16, leafPixels: 24, spray: 2, fern: 5, grass: 0.32,
+  },
   ultra: {
     samples: 4, shadows: 8192, reflection: 2, lighting: 2,
   },
@@ -16,11 +20,13 @@ export const profiles = {
 };
 
 const storageKey = 'living-meadow-quality';
-export function initialQuality(gl, test) {
+export function initialQuality(gl, test, coarse) {
   const requested = new URLSearchParams(location.search).get('quality') || window.__quality;
   if (Object.hasOwn(profiles, requested)) return requested;
   // Deterministic checks and historical comparisons start at full quality.
   if (test) return 'ultra';
+  // Never restore an expensive desktop preset on a touch-first device.
+  if (coarse) return 'low';
   try {
     const saved = localStorage.getItem(storageKey);
     if (Object.hasOwn(profiles, saved)) return saved;

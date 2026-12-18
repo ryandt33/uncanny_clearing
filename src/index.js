@@ -1,5 +1,6 @@
 // Boot sequence and main loop. Importing this module builds the terrain and the layout of the meadow.
-import { TEST } from './core/flags';
+import { initialQuality } from './gl/quality';
+import { TEST, COARSE } from './core/flags';
 import { SP } from './world/species';
 import { growTree } from './world/growTree';
 import { buildSolid } from './world/solid';
@@ -21,17 +22,19 @@ import { createControls } from './ui/controls';
 const $ = (i) => document.getElementById(i);
 let started = false;
 
-export function boot() {
+export function boot(log) {
   if (started) return;
   started = true;
   let cv = $('gl');
   const load = $('load'),
     loadt = $('loadt');
   const fail = (t) => {
+    log('Failed', { error: t });
     load.classList.remove('off');
     loadt.textContent = t;
   };
   const tick = (t) => {
+    log(t);
     loadt.textContent = t;
     return new Promise((r) => setTimeout(r, 20));
   };
@@ -44,6 +47,7 @@ export function boot() {
     // Keep explicit backend selection for comparison tools and troubleshooting.
     // Older deterministic scripts expect WebGL unless they request WebGPU.
     const params = new URLSearchParams(location.search);
+    log('Starting graphics');
     const preferGPU = !params.has('gl') && (params.has('gpu') || (window.__gpu ?? !TEST));
     let gl, P;
     const fallback = () => {
@@ -61,6 +65,7 @@ export function boot() {
     // Replace it before installing event handlers if the driver rejects setup.
     const retry = (e) => {
       console.warn('WebGPU initialization failed, switching to WebGL2.', e);
+      log('Switching to WebGL2', { fallback: e.message });
       gl?.dev?.destroy();
       const fresh = cv.cloneNode(false);
       cv.replaceWith(fresh);
@@ -76,7 +81,8 @@ export function boot() {
       }
     }
     if (!gl) fallback();
-    const bark = loadBark(materialSize(gl));
+    let quality = initialQuality(gl, TEST, COARSE);
+    const bark = loadBark(materialSize(gl, quality === 'low'));
     // Compile the shaders while the CPU builds the scene.
     await tick('Growing the trees');
     const solid = buildSolid();
@@ -88,14 +94,49 @@ export function boot() {
     } catch (e) {
       if (!gl.isGPU) throw e;
       retry(e);
+      quality = initialQuality(gl, TEST, COARSE);
       await P.finish();
     }
     const GPU = !!gl.isGPU;
+    const low = quality === 'low';
+    const staged = low && !TEST;
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    // Do not let the driver accumulate a whole scene of unfinished work.
+    async function drain() {
+      if (GPU) {
+        gl.flush();
+        await gl.dev.queue.onSubmittedWorkDone();
+        if (gl.errs.length) throw Error(gl.errs[0]);
+      } else {
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        if (!fence) throw Error('Could not track graphics progress');
+        let status;
+        do {
+          await nextFrame();
+          status = gl.clientWaitSync(fence, 0, 0);
+        } while (status === gl.TIMEOUT_EXPIRED);
+        gl.deleteSync(fence);
+        if (status === gl.WAIT_FAILED) throw Error('Graphics work did not finish');
+      }
+      await nextFrame();
+      if (dead) throw Error('Graphics device lost');
+    }
+    let dead = 0;
+    const size = materialSize(gl, low);
+    // RGBA8 including mipmaps, excluding driver overhead and temporary copies.
+    const layers = 22 * size ** 2 + 6 * (size === 2048 ? 2048 : size / 2) ** 2;
+    log('Painting materials', { backend: GPU ? 'WebGPU' : 'WebGL2', quality,
+      materialArraysMiB: Math.round(layers * 4 * 4 / 3 / 1048576) });
     const PG = P.PG;
     const h = createHelpers(gl),
-      tx = createTextures(gl, { PG, h, bark: await bark }),
-      geo = createGeometry(gl, h, solid);
-    const R = createRenderer(gl, cv, { PG, h, tx, geo, solid, ground });
+      tx = createTextures(gl, { PG, h, low, bark: await bark });
+    if (staged) await drain();
+    log('Building geometry');
+    const geo = createGeometry(gl, h, solid, low);
+    const R = createRenderer(gl, cv, { PG, h, tx, geo, solid, ground, quality });
+    // The shore map and buffers now own all data needed from the terrain mesh.
+    if (low) solid.V = solid.I = null;
     const ui = createControls(R);
     // dev-only handle for poking at the live loop from the console or a test driver
     if (import.meta.env.DEV) window.__meadow = { S, W, E, cam, cg, R, ui, trees, gl };
@@ -106,8 +147,7 @@ export function boot() {
     });
 
     // ===== main loop =====
-    let dead = 0,
-      last = 0,
+    let last = 0,
       avg = 16,
       nf = 0;
     if (GPU) gl.dev.lost.then((info) => {
@@ -134,14 +174,26 @@ export function boot() {
       R.skyStep(dt, avg);
       R.render();
       if (nf % 6 === 0) ui.hud();
+      if (nf === 1 || nf === 10 || nf === 60 || (params.has('debug') && nf % 60 === 0)) {
+        log(nf <= 60 ? 'Animation frame ' + nf : null, {
+          quality: R.quality, resolution: R.resolution, fps: Math.round(1000 / avg),
+          ...(performance.memory && { jsHeapMiB: Math.round(performance.memory.usedJSHeapSize / 1048576) }),
+        });
+      }
     }
 
     ui.marks();
     weather(-1);
     env();
-    R.size();
+    if (!staged) R.size();
     await tick('Raising the forest');
-    R.bakeWood();
+    if (staged) {
+      for (const layer of R.bakeSteps()) {
+        log('Forest layer ' + (layer + 1));
+        await drain();
+      }
+      await drain();
+    } else R.bakeWood();
     // deterministic hooks for headless tests: set window.__test before load, then drive window.__sim
     if (TEST) {
       window.__sim = {
@@ -258,9 +310,27 @@ export function boot() {
       }
     }
     await tick('Opening the sky');
-    R.size();
-    R.skyAll();
-    R.render();
+    if (staged) {
+      let done = false;
+      while (!done) {
+        done = R.skySlice();
+        await drain();
+      }
+      await tick('Preparing the view');
+      R.size();
+      log('Drawing shadows', { resolution: R.resolution, shadowSize: R.dbgTex.SZ });
+      for (const stage of R.frameSteps(true)) {
+        await drain();
+        log(stage);
+        loadt.textContent = stage;
+      }
+      await drain();
+    } else {
+      R.size();
+      R.skyAll();
+      R.render();
+    }
+    log('First frame ready', { resolution: R.resolution });
     load.classList.add('off');
     ui.tool('look');
     ui.note.hidden = true;
