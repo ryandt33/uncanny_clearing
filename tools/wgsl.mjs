@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { packedOutputs, reflectionProbe } from './wgslVariants.mjs';
 import { PROGRAMS, MAT, PAPER } from '../src/gl/programList.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,7 +70,16 @@ function swizzleIndex(src, name, sw) {
   return out + src.slice(last);
 }
 
-function stage(src, kind, uni, smp, vary, flip) {
+// On tile renderers, outputs of transformed primitives may stay resident
+// until rasterization. Only export values these depth shaders actually read.
+// Removed fragment inputs have no declarations, so a new use fails the build.
+const depthVaryings = {
+  treeS: [], solidS: [], twigS: ['vTy'],
+  leafS: ['vU', 'vTy'],
+  leafP: ['vU', 'vC', 'vTy', 'vLy'],
+  leafSNP: ['vU', 'vTy'],
+};
+function stage(src, kind, uni, smp, vary, flip, keep) {
   const io = { in: 0, out: 0 },
     attrs = [];
   src = src.replace(
@@ -80,6 +90,8 @@ function stage(src, kind, uni, smp, vary, flip) {
         .split(',')
         .map((n) => {
           n = n.trim();
+          if (keep && dir === (kind === 'vert' ? 'out' : 'in') && !keep.includes(n))
+            return kind === 'vert' ? `${ty} ${n};` : '';
           let loc;
           if (lay) loc = +ln;
           else if (kind === 'frag' && dir === 'in') {
@@ -126,10 +138,17 @@ function naga(glsl, kind, dir, name) {
   writeFileSync(i, glsl);
   const r = spawnSync(NAGA, ['--input-kind', 'glsl', '--shader-stage', kind, '--entry-point', 'main', '--compact', i, o], {
     encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (r.error) throw Error('naga not found (' + NAGA + '): cargo install naga-cli@30');
   if (r.status || (r.stderr || '').trim()) throw Error(name + '.' + kind + ':\n' + (r.stderr || r.stdout));
   let w = readFileSync(o, 'utf8');
+  // The camera depth and colour draws compare for exact equality.
+  // Preserve the same position across both pipelines on every adapter.
+  if (kind === 'vert' && (name === 'solid' || name === 'solidS')) {
+    if (!w.includes('@builtin(position)')) throw Error('Missing solid position');
+    w = w.replace('@builtin(position)', '@invariant @builtin(position)');
+  }
   // gath(uv) stubs (see shmm.fs) become real gathers of the stub's texture
   w = w.replace(/fn gath\((\w+): vec2<f32>\) -> vec4<f32> \{[\s\S]*?\n\}/, (m, a) => {
     const t = /textureSampleLevel\((\w+)_t, (\w+)_s/.exec(m);
@@ -152,8 +171,8 @@ function build(id, vs, fs, def, sc, canvas) {
     vary = {};
   V = uniforms(V, uni, smp);
   F = uniforms(F, uni, smp);
-  const v = stage(V, 'vert', uni, smp, vary, !canvas),
-    f = stage(F, 'frag', uni, smp, vary, !canvas);
+  const v = stage(V, 'vert', uni, smp, vary, !canvas, depthVaryings[id]),
+    f = stage(F, 'frag', uni, smp, vary, !canvas, depthVaryings[id]);
   // uniform offsets by WGSL rules (equal to std140 once scalar/vec2 arrays are widened)
   let off = 0;
   const U = {};
@@ -184,9 +203,31 @@ try {
       const used = (w) => new Set([...w.matchAll(/@binding\((\d+)\)\s*var\s+(\w+)_t\s*:/g)].map((m) => m[2]));
       const uv = used(vw),
         uf = used(fw);
+      // Extra entry points share the original fragment body, bindings and
+      // resource layout. The water probe uses the same uniforms as water.
+      const sceneColor = sc === 1 && !/BAKE/.test(def) && (!/SHADOW/.test(def) || /PRE/.test(def));
+      const compact = id === 'pyr' || id === 'sky' || /CLIP/.test(def);
+      const coverage = sceneColor && !/CLIP/.test(def);
+      const fragment = packedOutputs(fw, compact, coverage);
+      let probe;
+      if (id === 'water') {
+        const mask = build(id, vs, fs, def + '#define REFLECTION_DEMAND\n', sc, false);
+        if (JSON.stringify([mask.U, mask.smp]) !== JSON.stringify([b.U, b.smp])) throw Error('Water probe layout mismatch');
+        probe = reflectionProbe(naga(mask.f.src, 'frag', dir, 'waterMask'));
+        const missing = [...used(probe)].filter((name) => !uf.has(name));
+        if (missing.length) throw Error('Missing water probe bindings: ' + missing.join(', '));
+      }
+      for (const code of [fragment !== fw && fragment, probe]) {
+        if (!code) continue;
+        const file = join(dir, id + '.extra.wgsl');
+        writeFileSync(file, code);
+        const check = spawnSync(NAGA, [file], { encoding: 'utf8' });
+        if (check.status) throw Error(id + ' WGSL variant: ' + check.stderr);
+      }
       out[id] = {
         vs: vw,
-        fs: fw,
+        fs: fragment,
+        probe,
         U: b.U,
         size: b.size,
         outs: b.outs,

@@ -22,7 +22,7 @@ export const leafState = (k, t, s) => {
   const amt = Math.max(ss(0.06 + e, 0.17 + e, s) * (1 - ss(0.625 + e + g, 0.735 + e + g, s)), 0);
   return {
     amt: q.blossom ? amt * ss(0.12, 0.2, s) : amt,
-    d0: 0.625 + e + g, // the autumn drop's start: keep = 1 - smoothstep(d0, d0 + .11, s) (leaf.vs inverts it per leaf)
+    dropStart: 0.625 + e, // still-air date. leaf.vs reconstructs the weather at release.
     aut: ss(0.49 + e, 0.645 + e, s),
     bl,
     c: mix3(q.sp, q.su, ss(0.1, 0.34, s)),

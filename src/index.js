@@ -10,7 +10,8 @@ import { S, W, E, cam, cg, ST, AL } from './sim/state';
 import { weather, env } from './sim/weather';
 import { createHelpers } from './gl/helpers';
 import { createPrograms } from './gl/programs';
-import { createTextures } from './gl/textures';
+import { createTextures, materialSize } from './gl/textures';
+import { loadBark } from './gl/bark';
 import { createGeometry } from './gl/geometry';
 import { createRenderer } from './gl/renderer';
 import { createGLW } from './gpu/glw';
@@ -23,8 +24,8 @@ let started = false;
 export function boot() {
   if (started) return;
   started = true;
-  const cv = $('gl'),
-    load = $('load'),
+  let cv = $('gl');
+  const load = $('load'),
     loadt = $('loadt');
   const fail = (t) => {
     load.classList.remove('off');
@@ -40,36 +41,59 @@ export function boot() {
   });
 
   async function run() {
-    // WebGPU back end: ?gpu in the address (or window.__gpu before load)
-    const GPU = !!window.__gpu || new URLSearchParams(location.search).has('gpu');
-    const gl = GPU
-      ? await createGLW(cv)
-      : cv.getContext('webgl2', {
-      antialias: false,
-      alpha: false,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: TEST,
-    });
-    if (!gl)
-      return fail(
-        'This browser or device has no WebGL2, so the meadow can’t be drawn here. Try a current browser with hardware acceleration switched on.',
-      );
-    if (!GPU && !gl.getExtension('EXT_color_buffer_float'))
-      return fail(
-        'This graphics chip can’t store the high-range image the meadow needs. Try a desktop or a newer phone.',
-      );
-
-    // shaders compile in the background while the CPU builds geometry
-    const P = GPU ? createProgramsGPU(gl) : createPrograms(gl),
-      PG = P.PG;
+    // Keep explicit backend selection for comparison tools and troubleshooting.
+    // Older deterministic scripts expect WebGL unless they request WebGPU.
+    const params = new URLSearchParams(location.search);
+    const preferGPU = !params.has('gl') && (params.has('gpu') || (window.__gpu ?? !TEST));
+    let gl, P;
+    const fallback = () => {
+      gl = cv.getContext('webgl2', {
+        antialias: false,
+        alpha: false,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: TEST,
+      });
+      if (!gl || !gl.getExtension('EXT_color_buffer_float'))
+        throw Error('The meadow needs hardware acceleration with WebGPU or WebGL2 and floating-point colour buffers.');
+      P = createPrograms(gl);
+    };
+    // A canvas that acquired a WebGPU context cannot switch context types.
+    // Replace it before installing event handlers if the driver rejects setup.
+    const retry = (e) => {
+      console.warn('WebGPU initialization failed, switching to WebGL2.', e);
+      gl?.dev?.destroy();
+      const fresh = cv.cloneNode(false);
+      cv.replaceWith(fresh);
+      cv = fresh;
+      fallback();
+    };
+    if (preferGPU) {
+      try {
+        gl = await createGLW(cv);
+        if (gl) P = createProgramsGPU(gl);
+      } catch (e) {
+        retry(e);
+      }
+    }
+    if (!gl) fallback();
+    const bark = loadBark(materialSize(gl));
+    // Compile the shaders while the CPU builds the scene.
     await tick('Growing the trees');
     const solid = buildSolid();
     await tick('Sowing the meadow');
     const ground = buildGroundMaps();
     await tick('Preparing the light');
-    await P.finish();
+    try {
+      await P.finish();
+    } catch (e) {
+      if (!gl.isGPU) throw e;
+      retry(e);
+      await P.finish();
+    }
+    const GPU = !!gl.isGPU;
+    const PG = P.PG;
     const h = createHelpers(gl),
-      tx = createTextures(gl, { PG, h }),
+      tx = createTextures(gl, { PG, h, bark: await bark }),
       geo = createGeometry(gl, h, solid);
     const R = createRenderer(gl, cv, { PG, h, tx, geo, solid, ground });
     const ui = createControls(R);
@@ -86,6 +110,11 @@ export function boot() {
       last = 0,
       avg = 16,
       nf = 0;
+    if (GPU) gl.dev.lost.then((info) => {
+      if (info.reason === 'destroyed') return;
+      dead = 1;
+      fail('The graphics device reset. Reload the page to start again.');
+    });
     function frame(now) {
       if (dead) return;
       requestAnimationFrame(frame);
@@ -177,8 +206,7 @@ export function boot() {
           gl.finish();
           return png === 2 ? '' : png ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.93);
         },
-        // GPU-bound timing: n frames back to back, then wait for the GPU; returns ms per frame
-        // GPU-bound timing: n frames back to back, then a 1-pixel readback (a real sync point); ms per frame
+        // Time a batch of frames, ending with a queue drain or a one-pixel WebGL readback.
         bench(n) {
           if (GPU)
             return (async () => {

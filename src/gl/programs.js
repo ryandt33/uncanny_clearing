@@ -38,7 +38,14 @@ export function createPrograms(gl) {
     const u = {};
     q.u = (n) => (n in u ? u[n] : (u[n] = gl.getUniformLocation(q.p, n)));
     gl.useProgram(q.p);
-    for (const n in UN) if (q.u(n)) gl.uniform1i(q.u(n), UN[n]);
+    // Uniform names are local to a program. uPl and uFl, for example, are also
+    // a plant parameter and a lightning intensity in unrelated programs.
+    const count = gl.getProgramParameter(q.p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < count; i++) {
+      const { name, type } = gl.getActiveUniform(q.p, i);
+      if (name in UN && [gl.SAMPLER_2D, gl.SAMPLER_2D_ARRAY, gl.SAMPLER_3D, gl.SAMPLER_2D_SHADOW, gl.UNSIGNED_INT_SAMPLER_2D].includes(type))
+        gl.uniform1i(q.u(name), UN[name]);
+    }
   };
   return {
     PG,

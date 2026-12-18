@@ -68,13 +68,15 @@ export const BROOK = [
     [-33, 86],
   ]),
 ];
-// the clearing is small and ragged; everything past its edge is forest
+// Double the area inside the tree line. Scaling the radial function moves the
+// whole irregular boundary, while leaving the pond, channels and world texels in metres.
+export const CLEARING_SCALE = Math.SQRT2, CLEARING_RADIUS = 29 * CLEARING_SCALE;
 export const edgeR = (a) =>
-    29 +
+  CLEARING_SCALE * (29 +
     3.2 * Math.sin(a * 2 + 0.6) +
     2.4 * Math.sin(a * 3 + 2.2) +
     1.5 * Math.sin(a * 5 + 0.9) +
-    0.9 * Math.sin(a * 9 + 4),
+    0.9 * Math.sin(a * 9 + 4)),
   forestD = (x, z) => Math.hypot(x, z) - edgeR(Math.atan2(z, x));
 export const FS = 512,
   field = (L, R) => {
@@ -110,16 +112,18 @@ export const fB = field(BROOK[0].concat(BROOK[1]), 7),
   trailD = () => 3.2;
 export const wetD = (x, z) => Math.min(pondD(x, z), brookD(x, z));
 export const ter0 = (x, z) => {
-  const r = Math.hypot(x, z);
+  // Keep the steeper slopes beneath the surrounding wood. Start the
+  // transition outside the old walking area so saved plantings stay put.
+  const r = Math.hypot(x, z), rise = r - (CLEARING_RADIUS - 29) * ss(34, 65, r);
   return (
     0.3 +
     0.95 * n2(x * 0.055 + 9, z * 0.055 + 4) +
     0.42 * n2(x * 0.13 + 2, z * 0.13 + 7) +
     0.1 * n2(x * 0.45, z * 0.45) +
     0.45 * Math.exp(-r * r * 0.03) +
-    Math.max(0, r - 34) * 0.02 +
-    Math.pow(Math.max(0, r - 36), 1.25) * 0.052 * (0.75 + 0.5 * n2(x * 0.012 + 4, z * 0.012)) +
-    (r > 40 ? 2.4 * (n2(x * 0.03, z * 0.03) - 0.5) * Math.min(1, (r - 40) / 30) : 0)
+    Math.max(0, rise - 34) * 0.02 +
+    Math.pow(Math.max(0, rise - 36), 1.25) * 0.052 * (0.75 + 0.5 * n2(x * 0.012 + 4, z * 0.012)) +
+    (rise > 40 ? 2.4 * (n2(x * 0.03, z * 0.03) - 0.5) * Math.min(1, (rise - 40) / 30) : 0)
   );
 };
 export const HS = 1024,

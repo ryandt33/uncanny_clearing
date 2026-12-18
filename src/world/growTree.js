@@ -3,7 +3,7 @@ import { SP } from './species';
 
 // ===== a tree grown stage by stage: the crown envelope rises and widens, new shoots compete for the space it opens,
 // shaded low limbs are shed. Every point remembers when it formed, so the GPU can show the tree at any age. =====
-export function growTree(sd, k) {
+export function growTree(sd, k, fair = true) {
   const s = SP[k];
   setSeed(sd);
   const K = 46,
@@ -101,7 +101,6 @@ export function growTree(sd, k) {
     }
     att = att.filter((a) => rnd() < 0.6 && a.p[1] > y0);
     att.push(...na);
-    let from = 0;
     for (let it = 0; it < 6; it++) {
       const e = pos.length;
       if (e > MAX) break;
@@ -201,6 +200,23 @@ export function growTree(sd, k) {
         c = pos[i];
       pos[i] = [c[0] * 0.6 + (a[0] + b[0]) * 0.2, c[1] * 0.6 + (a[1] + b[1]) * 0.2, c[2] * 0.6 + (a[2] + b[2]) * 0.2];
     }
+  // A thick side shoot can take over as the main axis at a fork. The resulting
+  // 35–45 degree bend reads as a sharp elbow. Fair only the larger turns along
+  // this axis, preserving the root and every tip. A node is shared by its fork
+  // and its leaf anchors, so they all follow the same growth path after smoothing.
+  if (fair) for (let pass = 0; pass < 3; pass++) {
+    for (let i = 1; i < n; i++) {
+      if (main[i] < 0) continue;
+      const c = pos[i], a = sub(pos[par[i]], c), b = sub(pos[main[i]], c);
+      const da = len(a), db = len(b);
+      if (da * db < 1e-8) continue;
+      const turn = 1 + dot(a, b) / (da * db);
+      if (turn < 0.008) continue;
+      // Weight by chord length. Uneven growth steps should keep their spacing.
+      const w = 0.53 * ss(0.008, 0.085, turn) / (da + db);
+      pos[i] = add(add(c, a, w * db), b, w * da);
+    }
+  }
   // branch mesh
   const ch = [];
   const mk = (a, i) => {
@@ -337,7 +353,7 @@ export function growTree(sd, k) {
         I8[B] = d[0] * 127;
         I8[B + 1] = d[1] * 127;
         I8[B + 2] = d[2] * 127;
-        I8[B + 3] = trunk ? 127 : 0;
+        I8[B + 3] = trunk ? 127 : fair && i + 1 === RG.length ? -127 : 0;
         F[o + 7] = T;
         F[o + 8] = dd;
         F[o + 9] = rf;

@@ -1,17 +1,27 @@
 import { LOWSKY } from '../core/flags';
 
+export function materialSize(gl) {
+  return !LOWSKY && gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 8192 ? 2048 : 1024;
+}
+
 // Textures painted once on the GPU at startup, the sky panoramas and the shadow atlas.
-export function createTextures(gl, { PG, h }) {
+export function createTextures(gl, { PG, h, bark = [] }) {
   const { tex, fbo, bt, VA0 } = h,
     T2 = gl.TEXTURE_2D,
     AN = gl.getExtension('EXT_texture_filter_anisotropic');
-  // procedural bark and soil, as tiling textures with mip levels
+  // scanned and procedural bark and soil, as tiling textures with mip levels
   // painted at 2048² where the GPU allows (about 0.6 GB for the three arrays), 1024² / 512² on small devices
-  const HI = !LOWSKY && gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 8192,
-    TR = HI ? 2048 : 1024;
+  const TR = materialSize(gl), HI = TR === 2048;
   const tX = gl.createTexture();
   bt(6, tX, gl.TEXTURE_2D_ARRAY);
   gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(TR) + 1, gl.RGBA8, TR, TR, 11);
+  // Skip an incompatible size if startup switched to another graphics device.
+  const scanned = bark.map((bytes) => bytes?.length === TR * TR * 4);
+  for (let i = 0; i < bark.length; i++) {
+    if (scanned[i]) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, TR, TR, 1, gl.RGBA, gl.UNSIGNED_BYTE, bark[i]);
+    bark[i] = null;
+  }
+  const oakV = scanned[0] ? 0.5 : 1; // the oak scan covers twice the distance vertically
   gl.bindVertexArray(VA0);
   {
     const f = gl.createFramebuffer();
@@ -20,6 +30,7 @@ export function createTextures(gl, { PG, h }) {
     gl.useProgram(PG.tex.p);
     gl.uniform1f(PG.tex.u('uR'), TR);
     for (let i = 0; i < 11; i++) {
+      if (scanned[i]) continue;
       gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tX, 0, i);
       gl.uniform1f(PG.tex.u('uK'), i);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -44,6 +55,7 @@ export function createTextures(gl, { PG, h }) {
     gl.viewport(0, 0, w, h);
     gl.useProgram(PG[id].p);
     gl.uniform1f(PG[id].u('uR'), w);
+    if (id === 'nrm') gl.uniform1f(PG[id].u('uOakV'), oakV);
     gl.bindVertexArray(VA0);
     for (let i = 0; i < n; i++) {
       gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, 0, i);
@@ -100,9 +112,12 @@ export function createTextures(gl, { PG, h }) {
   // shadow atlas
   const MX = gl.getParameter(gl.MAX_TEXTURE_SIZE),
     SZ = MX >= 16384 && !LOWSKY ? 8192 : MX >= 8192 ? 4096 : MX >= 4096 ? 2048 : 1024, // per cascade; the atlas is 2·SZ × SZ
+    compactDepth = gl.isGPU && window.__d16 !== 0,
     tS = gl.createTexture();
   bt(5, tS);
-  gl.texStorage2D(T2, 1, gl.DEPTH_COMPONENT24, SZ * 2, SZ);
+  // At D16 one representable step spans 4.21 / 5.55 mm on the inner /
+  // outer orthographic cascades. Keep the 8192² XY footprint of each.
+  gl.texStorage2D(T2, 1, compactDepth ? gl.DEPTH_COMPONENT16 : gl.DEPTH_COMPONENT24, SZ * 2, SZ);
   for (const [a, b] of [
     [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
     [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
@@ -117,5 +132,5 @@ export function createTextures(gl, { PG, h }) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, T2, tS, 0);
   gl.drawBuffers([gl.NONE]);
   gl.readBuffer(gl.NONE);
-  return { tX, tN3, pano, SW, SH, SZ, tS, fSh };
+  return { scanned, oakV, tX, tN3, pano, SW, SH, SZ, tS, fSh, compactDepth };
 }

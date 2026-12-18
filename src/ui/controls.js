@@ -1,5 +1,5 @@
 import { clamp, add, nrm } from '../core/math';
-import { WY, wetD, forestD, edgeR, ter } from '../world/terrain';
+import { WY, wetD, forestD, CLEARING_SCALE, edgeR, ter } from '../world/terrain';
 import { SP } from '../world/species';
 import { trees, tree } from '../world/layout';
 import { S, W, cam, cg, YM, flags, ST, STYLES, AL } from '../sim/state';
@@ -153,7 +153,7 @@ export function createControls(R) {
       cg.pitch = clamp(cg.pitch + y, -0.5, 0.95);
     },
     zoom = (k) => {
-      cg.d = clamp(cg.d * k, 1.2, 34);
+      cg.d = clamp(cg.d * k, 1.2, 34 * CLEARING_SCALE);
     },
     pan = (x, y) => {
       const k = cg.d * 0.0016 + 0.004;

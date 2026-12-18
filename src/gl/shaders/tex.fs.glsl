@@ -74,7 +74,15 @@ void main(){vec2 u=gl_FragCoord.xy/uR;vec3 c;float h;
   vec3 tp=mix(vec3(.12,.10,.085),vec3(.17,.145,.125),tf(w,9.,8.,4))*(.9+.2*A.y),fu=vec3(.085,.040,.024)*(.8+.4*fb),fr=vec3(.30,.15,.075);
   c=mix(fu*mix(.5,1.,smoothstep(.0,.25,h)),tp,smoothstep(.15,.45,r1));c=mix(c,fr*(.85+.3*gr),fresh*.85);c*=(.88+.24*gr)*(1.-.25*smoothstep(.05,.0,fl)*r1);
  }
- else if(uK<4.5){float a=tf(u,8.,1.,6),v=vor(u,vec2(38.),3.),v2=vor(u+.01*a,vec2(80.),6.);h=clamp((tf(u,16.,12.,6)-.5)*1.1+.5*a+.25+.12*smoothstep(.0,.4,v)-.06,0.,1.);c=mix(vec3(.055,.040,.026),vec3(.175,.135,.085),h)*(.7+.5*v2);c=mix(c,vec3(.20,.165,.09),smoothstep(.62,.8,tn(vec2(u.x*60.+u.y*24.,u.y*60.),60.,4.))*.5);}
+ else if(uK<4.5){float a=tf(u,8.,1.,6),v=vor(u,vec2(38.),3.),v2=vor(u+.01*a,vec2(80.),6.);h=clamp((tf(u,16.,12.,6)-.5)*1.1+.5*a+.25+.12*smoothstep(.0,.4,v)-.06,0.,1.);c=mix(vec3(.055,.040,.026),vec3(.175,.135,.085),h)*(.7+.5*v2);c=mix(c,vec3(.20,.165,.09),smoothstep(.62,.8,tn(vec2(u.x*60.+u.y*24.,u.y*60.),60.,4.))*.5);
+  // Sand, loam and mineral flecks at a few millimetres. Bake the grain once
+  // so distant views use the normal array's existing filtered mip chain.
+  float g=tf(u,256.,73.,3),dark=tn(u*411.,411.,83.);
+  c*=.68+.64*g;
+  c*=1.-.31*smoothstep(.69,.88,dark);
+  c+=vec3(.073,.061,.045)*smoothstep(.73,.90,g);
+  h=clamp(h+.023*(g-.5)-.014*smoothstep(.69,.88,dark),0.,1.);
+ }
  else if(uK<5.5){float a=tf(u,4.,21.,7);h=clamp((a-.5)*1.7+.5,0.,1.);c=vec3(tf(u,8.,31.,5),tf(u,8.,41.,5),tf(u,8.,51.,5))*.4;}
  else if(uK<6.5){vec2 w=u+.012*(tf(u,12.,1.,3)-.5);vec2 per=vec2(24.);vec2 p=w*per;ivec2 i=ivec2(floor(p));float A=9.,B=9.;ivec2 id=i;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ivec2 q=i+ivec2(x,y),g=(q+96)%ivec2(24);vec2 r=vec2(q)+vec2(h3(ivec3(g,2)),h3(ivec3(g,11)))-p;float d=length(r*(.8+.5*h3(ivec3(g,5))));if(d<A){B=A;A=d;id=g;}else B=min(B,d);}
   float e=smoothstep(.56,.12,A)*smoothstep(0.,.10,B-A),r=h3(ivec3(id,7)),r2=h3(ivec3(id,8));float dome=sqrt(e);h=dome*(.55+.4*r)+.05*tf(u,32.,3.,4);vec3 k=r<.4?vec3(.34,.31,.27):r<.7?vec3(.23,.225,.22):r<.88?vec3(.36,.27,.18):vec3(.52,.50,.46);c=k*(.6+.6*r2)*(.75+.5*tf(u,24.,13.,4));{float s=vor(u,vec2(64.),21.);vec3 gr=mix(vec3(.07,.06,.045),vec3(.24,.215,.175)*(.6+.8*tf(u,64.,5.,2)),smoothstep(.03,.3,s));c=mix(gr,c,smoothstep(.04,.22,e));h=max(h,.22*smoothstep(0.,.3,s));}}

@@ -6,6 +6,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node tools/bench/airflow.mjs && node tools/bench/check-shore.mjs && node tools/bench/geometry.mjs",
+    "bench:m1": "node tools/bench/m1.mjs",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{js,mjs,css,json,md,html}\"",
     "wgsl": "node tools/wgsl.mjs"

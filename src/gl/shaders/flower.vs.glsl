@@ -12,7 +12,7 @@ void main(){uint s=hs(uint(gl_InstanceID)+977u+hs(uint(uCh.x+4096)+hs(uint(uCh.y
  // per flower from its own distance: past ~14 m a head is a pixel or two, so fewer heads are kept and they grow to keep the same colour coverage
  float db=max(length(x-uCam.xz)-1.,0.),nb=uN.x*clamp(pow(14./max(db,14.),1.2),.12,1.);float uNy=min(sqrt(uN.x/nb),2.4);
  bl*=clamp((nb-float(gl_InstanceID))/(nb*.25),0.,1.);if(uPap>.5)bl*=step(fract(r3*13.1),.2);/* cut paper: fewer, bigger heads */
- if(bl<.05||ht<WY+.05||dot(x,x)>2300.){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vA=1.;return;}
+ if(bl<.05||ht<WY+.05){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vA=1.;return;}
  float H=(ty<.5?.22:ty<1.5?.28:ty<3.5?.36:ty<4.5?.74:ty<5.5?.62:ty<6.5?.22:ty<7.5?.085:.07)*(.75+.6*r6)*(.5+.5*bl);float a=r5*6.283;vec2 ld=vec2(cos(a),sin(a));
  float gu=textureLod(uTx,vec3(x*.02-uWd*uT*.035,5.),2.).a;vec2 of=(ld*.18+uWd*uWind*(.2+1.1*smoothstep(.35,.7,gu))*(.8+.25*sin(uT*2.7+r3*20.)))*H*.7;
  vec3 top=vec3(x.x+of.x,ht+H,x.y+of.y);vec3 up=normalize(vec3(ld.x*.5+of.x,1.,ld.y*.5+of.y));vec3 rt=normalize(cross(up,vec3(ld.y,0,-ld.x))),fw=cross(rt,up);vec3 p;

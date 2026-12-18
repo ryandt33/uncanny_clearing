@@ -31,4 +31,5 @@ void main(){vec3 n=normalize(vN),v=normalize(uCam-vP);float rv=vC.w,ao=1.,sheen=
  float bl=tl*(max(-d,0.)*.6+pow(max(dot(-v,uL),0.),4.)*.8); /* back-light through thin flesh: gills glow, cap margins glow */
  float nv=max(dot(n,v),0.),rim=pow(1.-nv,4.)*sheen; // velvet: faint brightening at grazing angles
  float r=mix(mix(.8,.28,gl),mix(.3,.12,gl),uWet),sp=ggx(n,v,uL,r,.04)*(.15+.85*max(gl,uWet)); /* fly agaric cuticle is glossy; others only when wet */
- vec3 c=alb*(uLE*nl*sh/PI+ambP(vP,n)*ao*.9)+alb*sqrt(alb)*uLE*bl*sh/PI+(uLE*sh/PI+ambP(vP,n))*rim+uLE*sp*sh+envSP(vP,n,v,r,.04)*ao*(.1+.9*max(gl,uWet));o=vec4(fogq(c,alb,sh,vP,vC.x*.29+.1),1);}
+ vec4 skyData=visibilityAt(vP);
+ vec3 c=alb*(uLE*nl*sh/PI+ambientFrom(skyData,n)*ao*.9)+alb*sqrt(alb)*uLE*bl*sh/PI+(uLE*sh/PI+ambientFrom(skyData,n))*rim+uLE*sp*sh+envFrom(skyData,n,v,r,.04)*ao*(.1+.9*max(gl,uWet));o=vec4(fogq(c,alb,sh,vP,vC.x*.29+.1),1);}

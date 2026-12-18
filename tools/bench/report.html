@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meadow benchmark</title>
+<style>
+:root{color-scheme:dark;--ink:#edf3ed;--paper:#101814;--soft:#a7b9ae;--line:#304137;--gold:#e9c486;--leaf:#a8e0ab;--warn:#f09885}
+*{box-sizing:border-box}
+body{margin:0 auto;background:var(--paper);color:var(--ink);font:15px/1.55 system-ui,sans-serif;max-width:1480px;padding:clamp(16px,4vw,58px);font-variant-numeric:tabular-nums}
+h1,h2{font-family:Georgia,serif;font-weight:400;letter-spacing:-.025em}h1{font-size:clamp(38px,5vw,64px);margin:5px 0}h2{margin:35px 0 12px;font-size:29px}
+p{margin:.5rem 0;color:var(--soft);max-width:90ch}small{letter-spacing:.15em;text-transform:uppercase;color:var(--gold)}button,a{color:var(--leaf)}button{padding:.3rem .6rem;background:transparent;border:1px solid var(--line);border-radius:4px;cursor:pointer}button:hover,button:focus{border-color:var(--leaf)}
+div.scroll{overflow:auto}table{width:100%;text-align:right;border-collapse:collapse;margin:14px 0}
+th,td{padding:10px 13px;border-bottom:1px solid var(--line);white-space:nowrap}tr>:first-child{text-align:left;padding-left:0}th{color:var(--soft);font-weight:500;font-size:13px}tbody tr:hover{background:#19241e}
+.ok{color:var(--leaf)}.warn{color:var(--warn)}b{color:var(--gold);font-weight:500}
+#peek[hidden]{display:none}#peek{position:fixed;inset:0;background:#101814fb;display:flex;flex-direction:column;gap:12px;z-index:10;padding:16px}
+#photos{overflow:auto;flex:1}#stage{position:relative;width:100%}img{display:block;width:100%;height:auto}#old{position:absolute;inset:0;clip-path:inset(0 50% 0 0)}#seam{position:absolute;inset:0 auto 0 50%;width:1px;background:white}
+#head,#controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap}#name,#slider{flex:1}input{accent-color:var(--gold)}
+footer{margin-top:32px;padding:20px 0;border-top:1px solid var(--line)}code{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<small id="eyebrow"></small><h1 id="title">Living Oak Meadow</h1>
+<p id="environment"></p>
+<p id="sub"></p>
+<main id="rows"></main>
+<footer><a href="results.json">Raw samples and environment</a><p id="flags"></p></footer>
+<section role="dialog" aria-modal="true" aria-label="Image comparison" id="peek" hidden>
+  <div id="head"><strong id="name"></strong><button id="zoom">Actual pixels</button><button id="close">Close</button></div>
+  <div id="photos"><div id="stage"><img id="new" alt="Candidate"><img id="old" alt="Reference"><div id="seam"></div></div></div>
+  <div id="controls">Reference<input type="range" id="slider" min="0" max="100" aria-label="Reference coverage">Candidate</div>
+</section>
+<script>
+const run=/*RESULTS*/null;
+const $=id=>document.getElementById(id);
+const num=(n,d=2)=>Number.isFinite(n)?n.toFixed(d):'—';
+const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+const gen=(el,parent,text,cls)=>{const node=document.createElement(el);if(text!=null)node.textContent=text;if(cls)node.className=cls;parent.append(node);return node};
+let focusBefore;
+function preview(row){
+  const res=row.width+'x'+row.height, path=res+'/'+row.view+'.png';
+  focusBefore=document.activeElement;
+  $('peek').hidden=false;$('name').textContent=row.view+'  ·  '+res;
+  $('zoom').textContent='Actual pixels';$('stage').style.width='100%';
+  $('new').src='candidate/'+path;
+  for(const id of ['old','controls','seam'])$(id).style.display=row.reference?'':'none';
+  if(row.reference)$('old').src='reference/'+path;
+  $('slider').value=50;$('slider').oninput();$('close').focus();
+}
+$('zoom').onclick=()=>{
+  const zoom=$('stage').style.width==='100%';
+  $('stage').style.width=zoom?$('new').naturalWidth+'px':'100%';
+  $('zoom').textContent=zoom?'Fit':'Actual pixels';
+};
+$('slider').oninput=()=>{const v=$('slider').value;$('old').style.clipPath='inset(0 '+(100-v)+'% 0 0)';$('seam').style.left=v+'%'};
+$('close').onclick=()=>{$('peek').hidden=true;focusBefore?.focus()};
+document.onkeydown=e=>{if(e.key==='Escape')$('close').click()};
+if(run){
+ const o=run.options, paired=!!o.ref;
+ $('eyebrow').textContent=(o.backend==='gpu'?'WebGPU':'WebGL2')+'  /  '+o.mode+'  /  '+run.date.slice(0,10);
+ if(o.label)$('title').textContent=o.label;
+ $('environment').textContent=[run.host.gpu||run.runs.at(-1)?.adapter,run.host.platform,'Chrome '+run.browser,o.visible?'visible window':'headless'].filter(Boolean).join('  ·  ');
+ $('sub').textContent=run.complete?'Native rendering at full density. Measurements describe this machine and configuration.':'Incomplete run. Completed cases are listed below.';
+ if(!run.complete)$('sub').className='warn';
+ $('flags').textContent=[run.checkout?.slice(0,10),run.flags.join(' '),o.vars==='{}'?'':o.vars].filter(Boolean).join('  ·  ');
+ const root=$('rows');
+ const sections=new Map();
+ for(const r of run.rows){
+   const key=(r.width&&r.height)?r.width+' × '+r.height:o.sizes;
+   if(!sections.has(key))sections.set(key,[]);
+   sections.get(key).push(r);
+ }
+ for(const [res,rows] of sections){
+   gen('h2',root,res);
+   const tab=headings=>{
+     const table=gen('table',gen('div',root,null,'scroll'));
+     const tr=gen('tr',gen('thead',table));
+     headings.forEach(h=>gen('th',tr,h));
+     const body=gen('tbody',table);
+     return (cells,r)=>{
+       const tr=gen('tr',body);
+       cells.forEach((cell,i)=>{
+         const [text,cls]=Array.isArray(cell)?cell:[cell];
+         const td=gen('td',tr,i===0&&r?null:text,cls);
+         if(i===0&&r)gen('button',td,text).onclick=()=>preview(r);
+       });
+     };
+   };
+   if(o.mode==='static'){
+     const ms=mean(rows.map(r=>r.candidate.medianMs));
+     const baseline=paired?mean(rows.map(r=>r.reference.medianMs)):0;
+     gen('p',root,(paired?num(baseline)+' → ':'')+num(ms)+' ms mean of camera medians'+(paired?'  ·  '+num(Math.abs(ms/baseline-1)*100,1)+'% '+(ms<=baseline?'lower':'higher')+' frame time':''));
+     gen('p',root,o.rounds+' rounds of '+o.frames+' frames per view. The sample range shows run-to-run variation.'+(o.images?' Select a view to inspect the captured image.':''));
+     const row=tab(['Camera',...(paired?['Reference ms']:[]),'Candidate ms',...(paired?['Paired Δ ms']:[]),'Frames/s','Sample range ms','Setup ms','Tris M']);
+     for(const r of rows){
+       const c=r.candidate,d=r.pairedDeltaMs;
+       row([r.view,...(paired?[num(r.reference.medianMs)]:[]),num(c.medianMs),
+         ...(paired?[[num(d),d<0?'ok':d>0?'warn':'']]:[]),num(1000/c.medianMs,1),
+         num(Math.min(...c.samples))+' – '+num(Math.max(...c.samples)),num(c.setupMs,0),num(c.info.tris/1e6,1)],o.images?r:null);
+     }
+     gen('p',root,'Setup includes the time jump, warm-up and any requested PNG capture. Triangle estimates exclude uncounted passes.');
+   }else if(o.mode==='motion'){
+     gen('p',root,'Frame budget '+num(1000/Number(o.fps))+' ms. Cadence includes browser scheduling and any queue limit. Physical presentation requires a separate display measurement.');
+     const row=tab(['Route','Loop','Frames/s','p50 ms','p95 ms','p99 ms','Worst ms','Over budget','Longest run','CPU p50','GPU p95']);
+     for(const r of rows){
+       const t=r.cadence;
+       row([r.view,r.loop+1,num(r.fps,1),num(t.p50),[num(t.p95),t.p95<=1000/o.fps?'ok':'warn'],num(t.p99),num(t.max),t.misses+' / '+r.intervals.length,t.maxStreak,num(r.cpuSummary.p50),num(r.gpuSummary?.p95)]);
+     }
+   }else if(o.mode==='memory'){
+     gen('p',root,'Logical WebGPU allocations, excluding the compositor and driver. Attachment loads and stores describe requested bytes. Hardware traffic can differ.');
+     const row=tab(['View','Texture MiB','Buffer MiB','Peak MiB','Passes','Uploads MiB','Loads MiB','Stores MiB','Pipelines','Bindings']);
+     for(const r of rows){
+       const d=r.candidate.diagnostic,mb=n=>num(n/1048576,1);
+       row([r.view,mb(d.texture),mb(d.buffer),mb(d.peak),d.passes,mb(d.writeBytes),mb(d.loads),mb(d.stores),d.pipes,d.bgs]);
+     }
+   }else if(o.mode==='profile'){
+     const keys=[...new Set(rows.flatMap(r=>Object.keys(r.candidate.diagnostic)))];
+     gen('p',root,'Smoothed GPU times in ms. Measuring individual passes can add overhead.');
+     const row=tab(['Pass',...rows.map(r=>r.view)]);
+     for(const key of keys)row([key,...rows.map(r=>num(r.candidate.diagnostic[key]))]);
+   }else{
+     const row=tab(['View','Setup ms','Year','Planted']);
+     for(const r of rows)row([r.view,num(r.setupMs),num(r.info.T),r.info.planted],{...r,width:o.sizes.split('x')[0],height:o.sizes.split('x')[1]});
+   }
+ }
+}
+</script>
+</body>
+</html>

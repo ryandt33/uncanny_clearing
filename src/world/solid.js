@@ -1,4 +1,6 @@
 import { TAU, setSeed, rr, rnd, gs, hash, n2, add, sub, mul, nrm, cross, dot, len, lerp } from '../core/math';
+import { BROOK_STONES } from './flow';
+import { groundY } from './pebbles';
 import { WY, PC, BROOK, pondD, wetD, trailD, ter } from './terrain';
 
 // ===== ground, rocks, reeds, lily pads =====
@@ -30,12 +32,13 @@ export function buildSolid() {
       I.push(a, d, b, b, d, f);
     }
   const nt = I.length;
-  const rock = (x, z, r) => {
+  const rock = (x, z, r, top) => {
     const U = r > 0.8 ? 44 : r < 0.15 ? 14 : 28,
       W = r > 0.8 ? 26 : r < 0.15 ? 9 : 16,
       o = rr(0, 99),
       sq = [rr(0.8, 1.25), rr(0.45, 0.7), rr(0.8, 1.25)],
-      y0 = ter(x, z) + r * 0.12;
+      bed = ter(x, z),
+      y0 = top === undefined ? bed + r * 0.12 : WY + top - r * .72;
     const f = (d) => {
       let k = 1;
       for (let q = 0; q < 9; q++) {
@@ -56,7 +59,10 @@ export function buildSolid() {
         b = (j / W) * Math.PI,
         d = [Math.sin(b) * Math.cos(a), Math.cos(b), Math.sin(b) * Math.sin(a)],
         k = f(d);
-      return [x + d[0] * k * sq[0], y0 + d[1] * k * sq[1], z + d[2] * k * sq[2]];
+      // The brook's standing stones are partly submerged. Extend their bases
+      // into the bed, keeping their crowns at the height used for the wake.
+      const yScale = top === undefined ? sq[1] : d[1] >= 0 ? .78 : Math.max(.8, (y0 - bed + .06) / r * 1.4);
+      return [x + d[0] * k * sq[0], y0 + d[1] * k * yScale, z + d[2] * k * sq[2]];
     };
     const b0 = V.length / 10;
     for (let j = 0; j <= W; j++)
@@ -265,11 +271,7 @@ export function buildSolid() {
       }
       tube(B, C, 4, k + 20);
     }
-    for (const [q, n] of [
-      [P[8], 0],
-      [P[14], 1],
-      [P[18], 2],
-    ])
+    for (const q of [P[8], P[14], P[18]])
       for (let k = 0; k < 6; k++) {
         const sd = k % 2 ? 1 : -1,
           w = rr(0.06, 0.15),
@@ -330,8 +332,7 @@ export function buildSolid() {
       z = rr(-32, 32),
       a = rr(0, TAU),
       L = rr(0.5, 1.7),
-      r = rr(0.008, 0.022),
-      y = ter(x, z);
+      r = rr(0.008, 0.022);
     if (wetD(x, z) < 0.3) continue;
     tube(
       [0, 1, 2, 3, 4].map((j) => {
@@ -345,6 +346,29 @@ export function buildSolid() {
       i,
     );
   }
+  // Anchor reeds to the rendered triangles. Their dry-season shortening and
+  // wind response use height above the root, including the underwater part.
+  const reeds = (x, z, h, az, bn, width, seed, segments) => {
+    const y = groundY(x, z) - 0.018;
+    const ca = Math.cos(az),
+      sa = Math.sin(az);
+    const b0 = V.length / 10;
+    for (let k = 0; k <= segments; k++) {
+      const t = k / segments,
+        o = bn * h * t * t,
+        q = width * (1 - t * t * 0.95);
+      const X = x + ca * o,
+        Z = z + sa * o,
+        rise = h * (t - 0.2 * bn * t * t);
+      const n = nrm([ca, 0.4 - 1.1 * bn * t, sa]);
+      vert([X + sa * q, y + rise, Z - ca * q], n, 2, seed, -1, rise);
+      vert([X - sa * q, y + rise, Z + ca * q], n, 2, seed, 1, rise);
+      if (k) {
+        const a = b0 + k * 2 - 2;
+        I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+  };
   for (const [a, m] of [
     [2.15, 90],
     [2.35, 60],
@@ -355,32 +379,8 @@ export function buildSolid() {
   ])
     for (let i = 0; i < m; i++) {
       const [x, z] = shore(a + gs() * 0.13, rr(-0.75, 0.1)),
-        y = ter(x, z),
-        h = rr(0.7, 1.6),
-        az = rr(0, TAU),
-        bn = rr(0.03, 0.4),
-        w = rr(0.005, 0.009),
-        f = az + 1.57,
-        wx = Math.cos(f) * w,
-        wz = Math.sin(f) * w,
-        s = rnd(),
-        SG = 7,
-        b0 = V.length / 10;
-      for (let k = 0; k <= SG; k++) {
-        const t = k / SG,
-          o = bn * h * t * t,
-          q = 1 - t * t * 0.95,
-          X = x + Math.cos(az) * o,
-          Z = z + Math.sin(az) * o,
-          Y = y + h * (t - 0.2 * bn * t * t),
-          n = nrm([Math.cos(az), 0.4, Math.sin(az)]);
-        vert([X - wx * q, Y, Z - wz * q], n, 2, s);
-        vert([X + wx * q, Y, Z + wz * q], n, 2, s);
-        if (k) {
-          const a = b0 + k * 2 - 2;
-          I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-        }
-      }
+        h = rr(0.7, 1.6);
+      reeds(x, z, h, rr(0, TAU), rr(0.03, 0.4), rr(0.005, 0.009), rnd(), 7);
     }
   for (const L of BROOK)
     for (let c = 12; c < L.length * 0.6; c += (14 + rnd() * 34) | 0) {
@@ -394,30 +394,7 @@ export function buildSolid() {
           z = p[1] + t[0] * o + t[2] * gs() * 0.9,
           y = ter(x, z);
         if (y > WY + 0.25) continue;
-        const h = rr(0.45, 1.15),
-          az = rr(0, TAU),
-          bn = rr(0.05, 0.5),
-          w = rr(0.004, 0.008),
-          f = az + 1.57,
-          wx = Math.cos(f) * w,
-          wz = Math.sin(f) * w,
-          s = rnd(),
-          b0 = V.length / 10;
-        for (let k = 0; k <= 5; k++) {
-          const t = k / 5,
-            o = bn * h * t * t,
-            q = 1 - t * t * 0.95,
-            X = x + Math.cos(az) * o,
-            Z = z + Math.sin(az) * o,
-            Y = y + h * (t - 0.2 * bn * t * t),
-            n = nrm([Math.cos(az), 0.4, Math.sin(az)]);
-          vert([X - wx * q, Y, Z - wz * q], n, 2, s);
-          vert([X + wx * q, Y, Z + wz * q], n, 2, s);
-          if (k) {
-            const a = b0 + k * 2 - 2;
-            I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-          }
-        }
+        reeds(x, z, rr(0.45, 1.15), rr(0, TAU), rr(0.05, 0.5), rr(0.004, 0.008), rnd(), 5);
       }
     }
   const pads = [];
@@ -444,10 +421,11 @@ export function buildSolid() {
           3,
           s,
           1,
-          k / 18,
+          an / TAU, // Unwrapped azimuth. The shader divides out the radial interpolation to the pad centre.
         );
         if (k) I.push(b0, b0 + k, b0 + k + 1);
       }
     }
+  for (const { x, z, radius, top } of BROOK_STONES) rock(x, z, radius, top);
   return { V: new Float32Array(V), I: new Uint32Array(I), nt };
 }

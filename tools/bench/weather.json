@@ -1,0 +1,12 @@
+[
+  {"name":"firstsnow","S":{"T":30.89,"tod":10,"wx":"rain","t":13},"cam":{"x":1,"z":0,"h":1.5,"yaw":1.1,"pitch":0.09,"d":16}},
+  {"name":"flurry","S":{"T":30.9,"tod":9,"wx":"storm","t":8},"cam":{"x":-5,"z":1,"h":1.7,"yaw":0.65,"pitch":-0.13,"d":5}},
+  {"name":"pinesnow","S":{"T":30.91,"tod":8.5,"wx":"rain","t":30},"cam":{"x":-21,"z":-2,"h":2.7,"yaw":1.65,"pitch":0.0,"d":3}},
+  {"name":"nightsnow","S":{"T":30.88,"tod":18,"wx":"storm","t":21},"cam":{"x":6.3,"z":4.9,"h":1.4,"yaw":1.1,"pitch":0.1,"d":10}},
+  {"name":"oakgust","S":{"T":30.683,"tod":14,"wx":"fair","t":25},"cam":{"x":0,"z":0,"h":4.6,"yaw":0.36,"pitch":-0.12,"d":9.5}},
+  {"name":"birchgust","S":{"T":30.646,"tod":14,"wx":"fair","t":20},"cam":{"x":-12.5,"z":13.5,"h":2.25,"yaw":2.3,"pitch":-0.08,"d":7}},
+  {"name":"blown","S":{"T":30.675,"tod":12,"wx":"storm","t":15},"cam":{"x":1,"z":0,"h":3.5,"yaw":1.0,"pitch":-0.19,"d":9}},
+  {"name":"litter","S":{"T":30.724,"tod":14,"wx":"clear","t":10},"cam":{"x":1,"z":-0.6,"h":0.75,"yaw":0.9,"pitch":0.12,"d":3.2}},
+  {"name":"bankwind","S":{"T":30.6425,"tod":15.4,"wx":"fair","t":14},"cam":{"x":5.35,"z":-10.2,"h":1.7,"yaw":0.58,"pitch":-0.08,"d":6}},
+  {"name":"pondside","S":{"T":30.6465,"tod":15.4,"wx":"fair","t":14},"cam":{"x":9,"z":0.5,"h":1.9,"yaw":-0.26,"pitch":-0.12,"d":6}}
+]

@@ -1,17 +1,26 @@
 # Living oak meadow
 
-A real-time WebGL2 meadow that lives through sixty years of seasons and weather. You can walk around, plant saplings and scrub the timeline to watch them grow.
+A real-time WebGPU meadow with a WebGL2 fallback that lives through sixty years of seasons and weather. You can walk around, plant saplings and scrub the timeline to watch them grow.
 
 ```sh
-npm install
+npm ci
 npm run dev      # http://localhost:5173
 npm run build    # static site in dist/, host anywhere
 npm run preview  # serve dist/ locally
+npm test         # deterministic foliage, water and geometry checks
 npm run lint
 npm run format
 ```
 
 `Living oak meadow.html` is the original single-file version, kept as the reference.
+
+## Test on an M1 MacBook
+
+Use native Apple silicon Node 24 and Google Chrome. Run `npm ci` once from the project folder, then `npm run bench:m1`. The command starts and closes its own local server. It measures six moving views at a fixed 1920 × 1080, prints the results and saves an HTML report and raw samples under `.bench/m1/`. Keep the Mac plugged in and close the interactive meadow while measuring.
+
+For an interactive walk use `npm run dev`. The default renderer tries WebGPU first. Append `?gl` to the URL to check WebGL2. The interactive window follows the display and can have a different pixel count from the benchmark.
+
+See the [benchmark guide](tools/bench/README.md), [current results](docs/work/handoff.md) and [rendering inventory](docs/work/algorithm-index.md).
 
 ## Layout
 
@@ -42,7 +51,7 @@ src/
   ui/controls.js        HUD, pointer and keyboard input, planting, saved saplings
 ```
 
-No framework and no Vite config: the defaults cover everything.
+The development server ignores benchmark captures and limits dependency discovery to the application entry point. After editing GLSL or shader variants, run `npm run wgsl` with Naga available to regenerate `src/gpu/shaders.gen.js`. The generated module ships with the project.
 
 ## Checking a change
 
@@ -54,4 +63,4 @@ __sim.shot(640, 360); // renders a fixed number of frames and returns a JPEG dat
 __sim.info(); // triangle count, quality settings, planted count
 ```
 
-A refactor that is meant to change nothing should render byte-identical shots before and after. Headless Chrome with `--use-angle=swiftshader` works for this.
+Use the same GPU, browser and camera sequence when checking pixel equality. The benchmark rejects software rendering.

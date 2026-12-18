@@ -53,20 +53,17 @@ export function createField(gl, { h, PG, quad }) {
 
   // leaf source: each broadleaf crown's leaves (leaf area index ~4 over its crown) as a footprint nudged downwind by
   // the autumn wind, and the tree's own drop timing (leafState's offset e), mass-weighted per metre cell
+  const forestLitter = new Float32Array(CS * CS);
+  for (let j = 0; j < CS; j++)
+    for (let i = 0; i < CS; i++)
+      forestLitter[j * CS + i] = 2.4 * ss(-3.5, 4, forestD(i - 79.5, j - 79.5));
   function source() {
     let g = 0;
     for (const t of trees) g += t.dead ? 0 : t.gc || 0;
     const key = trees.length + '|' + g.toFixed(1);
     if (key === srcKey) return;
     srcKey = key;
-    const m = new Float32Array(CS * CS),
-      e = new Float32Array(CS * CS);
-    for (let j = 0; j < CS; j++)
-      for (let i = 0; i < CS; i++) {
-        // the woods beyond the meadow shed too
-        const f = ss(-3.5, 4, forestD(i - 79.5, j - 79.5));
-        m[j * CS + i] = 2.4 * f;
-      }
+    const m = forestLitter.slice(), e = new Float32Array(CS * CS);
     for (const t of trees) {
       const q = SP[t.k],
         gc = t.gc;
@@ -97,7 +94,13 @@ export function createField(gl, { h, PG, quad }) {
       if (t.dead || gc < 0.06) continue;
       const hh = q.H * gc * t.sc,
         R = (t.bush ? 0.8 : 1) * q.R * q.H * gc * t.sc * 1.08,
-        [H, r] = t.bush ? [hh * 0.75, R * 0.85] : q.ever ? [Math.min(2.4, hh * 0.3), R * 0.5] : [Math.min(1.2, hh * 0.15), 0.35 + 0.04 * hh],
+        // A leafless trunk shelters only a narrow wake. Bushes and low
+        // evergreen skirts remain wider obstacles to drifting snow.
+        [H, r] = t.bush
+          ? [hh * 0.75, R * 0.85]
+          : q.ever
+            ? [Math.min(2.4, hh * 0.3), R * 0.5]
+            : [Math.min(0.55, hh * 0.08), 0.18 + 0.027 * hh],
         cx = (t.x + 80) * 2,
         cz = (t.z + 80) * 2,
         rr = r * 2 + 1;
@@ -156,6 +159,7 @@ export function createField(gl, { h, PG, quad }) {
         bt(32, tOb);
         quad(PG.fldq, dQ, (u) => {
           gl.uniform2f(u('uWd'), q.wd[0], q.wd[1]);
+          gl.uniform1f(u('uIce'), ice(t1));
           gl.uniform1f(u('uDr'), (1.2 * q.drift) / hops);
         });
       }
@@ -164,6 +168,7 @@ export function createField(gl, { h, PG, quad }) {
       quad(PG.fldw, st[free], (u) => {
         gl.uniform2f(u('uWd'), q.wd[0], q.wd[1]);
         gl.uniform1f(u('uDw'), hops ? 1 : 0);
+        gl.uniform1f(u('uCreep'), (0.085 * q.days) / Math.max(1, hops));
         gl.uniform1f(u('uIce'), ice(t1));
       });
       [cur, free] = [free, cur];

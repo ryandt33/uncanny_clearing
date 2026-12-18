@@ -14,10 +14,19 @@ export const PROGRAMS = (() => {
     if (n !== 'solid') L.push([n + 'B', n + '.vs', n + '.fs', '#define BAKE\n', 1]);
     // leaf depth prepass: the colour pass's alpha-to-coverage mask and depth, nothing else
     // the displaced bark shell of trunks near the camera (tree.vs displaces, tree.fs drops its parallax)
+    if (n === 'tree') L.push(['treeD', 'tree.vs', 'tree.fs', '#define BRANCH\n', 1]);
     if (n === 'tree') L.push(['treeH', 'tree.vs', 'tree.fs', '#define SHELL\n', 1]);
     if (n === 'leaf') L.push(['leafP', 'leaf.vs', 'leaf.fs', '#define SHADOW\n#define PRE\n', 1]);
     // geometric conifer needles in the main view: opaque, so no discard and no alpha-to-coverage, and early depth works
     if (n === 'leaf') L.push(['leafN', 'leaf.vs', 'leaf.fs', '#define NDL\n', 1]);
+    if (n === 'leaf') L.push(['leafSN', 'leaf.vs', 'leaf.fs', '#define NDL\n#define SPRAY\n', 1]);
+    if (n === 'leaf') L.push(['leafSNP', 'leaf.vs', 'leaf.fs', '#define NDL\n#define SPRAY\n#define SHADOW\n#define PRE\n', 1]);
+    if (n === 'leaf') L.push(['leafD', 'leaf.vs', 'leaf.fs', '#define OUTLINE\n', 1]);
+    if (n === 'leaf') L.push(
+      ['twig', 'leaf.vs', 'leaf.fs', '#define TWIG\n', 1],
+      ['twigS', 'leaf.vs', 'leaf.fs', '#define TWIG\n#define SHADOW\n', 1],
+      ['twigC', 'leaf.vs', 'leaf.fs', '#define TWIG\n#define CLIP\n', 1],
+    );
     // the water-reflection pass clips at the surface; the main pass is compiled without that discard so early depth
     // rejection stays on
     L.push([n + 'C', n + '.vs', n + '.fs', '#define CLIP\n', 1]);

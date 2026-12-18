@@ -96,3 +96,48 @@ export const { PEB, PEB_D } = (() => {
     }
   return { PEB: new Float32Array(L), PEB_D: D };
 })();
+
+// Piggyback a static contact field on the existing pebble cover sampler.
+// The first 512² texels keep the original density data. Pack the remaining
+// rows tightly around the channels at ~1.6 cm per texel near the pond.
+// Farther from the clearing, compress Z gradually and fade before the edge.
+export function buildShoreMap(vertices, maxSize) {
+  const w = 2 * FS,
+    h = Math.min(maxSize, 8 * FS),
+    data = new Uint8Array(w * h);
+  for (let j = 0; j < FS; j++) for (let i = 0; i < FS; i++) data[j * w + i] = Math.round(255 * PEB_D[j * FS + i]);
+  const step = 16 / w,
+    rows = (h - FS) / 56;
+  const height = (z) => z / (1 + 0.012 * Math.abs(z));
+  const stamp = (x, z, r, aspect, angle, strength) => {
+    const top = FS + (28 + height(z - r)) * rows - 0.5;
+    const bottom = FS + (28 + height(z + r)) * rows - 0.5;
+    const cs = Math.cos(angle) / r,
+      sn = Math.sin(angle) / r;
+    for (let j = Math.max(FS, Math.ceil(top)); j <= Math.min(h - 1, bottom); j++) {
+      const p = (j + 0.5 - FS) / rows - 28;
+      const pz = p / (1 - 0.012 * Math.abs(p)),
+        dz = pz - z;
+      const cx = 7.5 - 0.53 * clamp(pz - 1, 0, 65);
+      const mid = (x - cx) / step + w / 2 - 0.5;
+      for (let i = Math.max(0, Math.ceil(mid - r / step)); i <= Math.min(w - 1, mid + r / step); i++) {
+        const dx = (i - mid) * step,
+          a = dx * cs - dz * sn,
+          b = (dx * sn + dz * cs) / aspect;
+        const f = 1 - a * a - b * b;
+        if (f > 0) data[j * w + i] = Math.max(data[j * w + i], Math.round(255 * strength * f * f));
+      }
+    }
+  };
+  const aspect = [0.62, 0.78, 0.9, 0.7]; // same four archetypes as gl/geometry
+  for (let k = 0; k < PEB.length; k += 8) {
+    const size = PEB[k + 3],
+      shape = Math.floor(((PEB[k + 7] * 37.7) % 1) * 4);
+    stamp(PEB[k], PEB[k + 2], Math.max(0.018, size * 0.87), aspect[shape], PEB[k + 5], Math.min(1, size / 0.032));
+  }
+  // Only the negative-width vertex of each root pair carries the stamp.
+  for (let i = 0; i < vertices.length; i += 10)
+    if (vertices[i + 6] === 2 && vertices[i + 8] < 0 && vertices[i + 9] === 0)
+      stamp((vertices[i] + vertices[i + 10]) * 0.5, (vertices[i + 2] + vertices[i + 12]) * 0.5, 0.052, 1, 0, 0.82);
+  return { w, h, data };
+}

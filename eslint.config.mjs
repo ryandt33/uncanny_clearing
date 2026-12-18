@@ -2,8 +2,9 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  { ignores: ['dist/**', 'node_modules/**'] },
+  { ignores: ['dist/**', 'node_modules/**', '.bench/**', 'src/gpu/shaders.gen.js'] },
   js.configs.recommended,
+  { files: ['tools/**/*.mjs'], languageOptions: { globals: globals.node } },
   {
     files: ['**/*.{js,mjs}'],
     languageOptions: {

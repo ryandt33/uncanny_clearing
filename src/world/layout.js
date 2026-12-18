@@ -1,7 +1,7 @@
 // Where everything stands: meadow trees and thickets, the forest's front ranks, the baked wood beyond,
 // and the yearly fairy rings. Built once at import; the RNG is reseeded per block.
 import { TAU, setSeed, rr, rnd, gs, hash, n2 } from '../core/math';
-import { BROOK, edgeR, brookD, trailD, wetD, ter } from './terrain';
+import { BROOK, CLEARING_RADIUS, edgeR, brookD, trailD, wetD, ter } from './terrain';
 import { SP } from './species';
 
 // ----- the trees of the meadow
@@ -25,16 +25,20 @@ setSeed(2024);
 {
   const ks = ['birch', 'maple', 'oak', 'pine', 'cherry', 'birch', 'maple', 'cherry', 'oak'],
     bs = [-1.7, -1.3, -1.5, -1.1, -0.9, -0.5, -0.1, 2.5, 4, 7, 9, 12, 15, 18, 22, 26, 30, 35, 40];
+  // Preserve the opening scene's saplings. Later arrivals spread into the
+  // wider glades, leaving space around the long-lived landmark trees.
+  const landmarks = [[-12.5, 13.5], [-14.2, 12.4], [-21, -2], [19.5, -17], [2, -22], [20.5, 9.5]];
   let n = 0,
     g = 0;
   while (n < bs.length && g++ < 3000) {
     const a = rr(0, TAU),
-      r = n < 7 ? rr(6, 14) : rr(7, 25),
+      r = n < 7 ? rr(6, 14) : rr(13, edgeR(a) - 4.5),
       x = Math.cos(a) * r,
       z = Math.sin(a) * r;
     const vx = x * 0.783 + z * 0.622;
     if (n < 5 && (vx < -9 || vx > 7)) continue;
-    if (wetD(x, z) < 1.3 || trailD(x, z) < 0.9 || trees.some((t) => Math.hypot(t.x - x, t.z - z) < (n < 7 ? 4.3 : 4)))
+    if (n >= 7 && landmarks.some(([u, v]) => Math.hypot(u - x, v - z) < 6.5)) continue;
+    if (wetD(x, z) < 1.3 || trailD(x, z) < 0.9 || trees.some((t) => Math.hypot(t.x - x, t.z - z) < (n < 7 ? 4.3 : 6.5)))
       continue;
     trees.push(tree(x, z, bs[n], ks[n % 9], n % 2));
     n++;
@@ -80,11 +84,11 @@ setSeed(5150);
     }
   for (let g = 0, q = 0; g < 30 && q++ < 900;) {
     const a = rr(0, TAU),
-      r = rr(8, 31),
+      r = rr(13, edgeR(a) + 1.5),
       cx = Math.cos(a) * r,
       cz = Math.sin(a) * r,
       v = cx * 0.783 + cz * 0.622;
-    if ((v > 4 && r < 21) || !free(cx, cz, 2)) continue;
+    if ((v > 4 && r < 28) || !free(cx, cz, 2)) continue;
     g++;
     const k = ['thorn', 'hazel', 'gorse', 'thorn', 'gorse'][g % 5],
       m = (1 + rnd() * 4.6) | 0;
@@ -144,7 +148,7 @@ setSeed(777);
     for (let i = 0; i < n; i++)
       for (let q = 0; q < 5; q++) {
         const a = rnd() * TAU,
-          r = edgeR(a) + Math.sqrt(rnd() * ((30 + f1) ** 2 - (30 + f0) ** 2) + (30 + f0) ** 2) - 30,
+          r = edgeR(a) + Math.sqrt(rnd() * ((CLEARING_RADIUS + f1) ** 2 - (CLEARING_RADIUS + f0) ** 2) + (CLEARING_RADIUS + f0) ** 2) - CLEARING_RADIUS,
           x = Math.cos(a) * r,
           z = Math.sin(a) * r;
         if (!ok(x, z, d) || (r < 76 && brookD(x, z) < 0.9)) continue;

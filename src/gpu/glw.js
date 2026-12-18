@@ -4,15 +4,16 @@
 // Uniforms live per program on the CPU and are copied to an arena per draw (dynamic offsets); texture bind groups
 // and pipelines are cached by what they hold.
 import { UN } from '../gl/programList';
-
-const G = GPUBufferUsage,
-  TU = GPUTextureUsage;
+import { roundRGB, resolveRGB } from './packed';
+import { createShadowBounds } from './shadowBounds';
+import { createReflectionDemand } from './reflection';
 
 export async function createGLW(cv) {
   if (!navigator.gpu) return null;
+  const G = GPUBufferUsage, TU = GPUTextureUsage;
   const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-  if (!ad) return null;
-  const want = ['float32-filterable', 'float32-blendable', 'timestamp-query'],
+  if (!ad || ad.info?.isFallbackAdapter) return null;
+  const want = ['float32-filterable', 'float32-blendable', 'timestamp-query', 'rg11b10ufloat-renderable'],
     feats = want.filter((f) => ad.features.has(f));
   const L = ad.limits,
     lim = {};
@@ -51,6 +52,7 @@ export async function createGLW(cv) {
   const gl = { isGPU: true, dev, errs, canvas: cv };
   for (const k of Object.getOwnPropertyNames(WebGL2RenderingContext))
     if (/^[A-Z0-9_]+$/.test(k)) gl[k] = WebGL2RenderingContext[k];
+  gl.canPackHDR = feats.includes('rg11b10ufloat-renderable');
   const K = gl;
   let nid = 1;
 
@@ -59,6 +61,7 @@ export async function createGLW(cv) {
     [K.RGBA8]: ['rgba8unorm', 4],
     [K.RGBA]: ['rgba8unorm', 4],
     [K.RGBA16F]: ['rgba16float', 8],
+    [K.R11F_G11F_B10F]: ['rg11b10ufloat', 4],
     [K.RG16F]: ['rg16float', 4],
     [K.R16F]: ['r16float', 2],
     [K.RG8]: ['rg8unorm', 2],
@@ -66,6 +69,7 @@ export async function createGLW(cv) {
     [K.R32F]: ['r32float', 4],
     [K.RG32F]: ['rg32float', 8],
     [K.RGBA32F]: ['rgba32float', 16],
+    [K.DEPTH_COMPONENT16]: ['depth16unorm', 0],
     [K.DEPTH_COMPONENT24]: ['depth24plus', 0],
   };
   const isDepth = (f) => f.startsWith('depth');
@@ -86,14 +90,23 @@ export async function createGLW(cv) {
 
   // ----- deferred destruction (resources may still be referenced by the encoder being built)
   let grave = [];
-  const bury = (o) => o && grave.push(o);
+  // During resize the old targets are normally already submitted. Release
+  // them before allocating replacements. The queue retires submitted uses
+  // safely, but unsubmitted commands still need a live resource at submit.
+  const bury = (o) => {
+    if (!o) return;
+    if (enc) grave.push(o);
+    else o.destroy();
+  };
 
   // ----- encoder, passes, uniform arena
   let enc = null,
     pass = null,
     passFb = null,
     serial = 1;
-  const ARENA = 32 << 20;
+  // The wide reference views use under 2 MiB per submission. Leave room for
+  // planting and time jumps, with the existing flush path for larger scenes.
+  const ARENA = 8 << 20;
   const arena = dev.createBuffer({ size: ARENA, usage: G.UNIFORM | G.COPY_DST }),
     stage = new Uint8Array(ARENA);
   let used = 0,
@@ -108,14 +121,22 @@ export async function createGLW(cv) {
 
   const qBufs = [];
   gl.gpuT = {};
-  const rpass = (d) => {
+  const rpass = (d, compute = false) => {
     if (TS && window.__gpuprof && qi + 2 <= QN) {
       if (!qs) qs = dev.createQuerySet({ type: 'timestamp', count: QN });
       d.timestampWrites = { querySet: qs, beginningOfPassWriteIndex: qi, endOfPassWriteIndex: qi + 1 };
       qLab.push(null);
       qi += 2;
     }
-    return E().beginRenderPass(d);
+    return compute ? E().beginComputePass(d) : E().beginRenderPass(d);
+  };
+  let reduceBounds;
+  gl._shadowBounds = (atlas, output) => {
+    endPass();
+    touch(atlas);
+    touch(output);
+    reduceBounds ??= createShadowBounds(dev, atlas.g, output.g);
+    reduceBounds(rpass);
   };
   // like the WebGL timer queries, a mark names the work since the previous mark
   gl._mark = (n) => {
@@ -202,7 +223,14 @@ export async function createGLW(cv) {
     len = len ?? src.length - so;
     write(b, off, new Uint8Array(src.buffer, src.byteOffset + so * e, len * e));
   };
-  gl.deleteBuffer = (b) => b && bury(b.g);
+  gl.deleteBuffer = (b) => {
+    if (!b?.g) return;
+    // Release the previous world's buffers before allocating the next one's.
+    // Only unsubmitted uses require us to postpone destruction until flush().
+    if (enc && b.ser === serial) bury(b.g);
+    else b.g.destroy();
+    b.g = null;
+  };
 
   // ----- vertex arrays
   const mkVao = () => ({ id: nid++, at: [], el: null });
@@ -211,10 +239,31 @@ export async function createGLW(cv) {
   gl.createVertexArray = mkVao;
   gl.bindVertexArray = (v) => (vao = v || VA_DEF);
   const att = (l) => vao.at[l] || (vao.at[l] = { en: false, b: null, n: 4, t: K.FLOAT, nm: false, st: 0, of: 0, dv: 0 });
-  gl.enableVertexAttribArray = (l) => (att(l).en = true);
-  gl.disableVertexAttribArray = (l) => (att(l).en = false);
-  gl.vertexAttribPointer = (l, n, t, nm, st, of) => Object.assign(att(l), { b: bufTarget[K.ARRAY_BUFFER], n, t, nm, st, of });
-  gl.vertexAttribDivisor = (l, d) => (att(l).dv = d);
+  // Each cluster draw reissues the same attribute pointers. Keep the derived vertex
+  // layout on the VAO until a pointer, divisor, or enabled attribute actually changes.
+  gl.enableVertexAttribArray = (l) => {
+    att(l).en = true;
+    vao.layout = null;
+  };
+  gl.disableVertexAttribArray = (l) => {
+    att(l).en = false;
+    vao.layout = null;
+  };
+  gl.vertexAttribPointer = (l, n, t, nm, st, of) => {
+    const a = att(l), b = bufTarget[K.ARRAY_BUFFER];
+    if (a.b === b && a.n === n && a.t === t && a.nm === nm && a.st === st && a.of === of) return;
+    a.b = b;
+    a.n = n;
+    a.t = t;
+    a.nm = nm;
+    a.st = st;
+    a.of = of;
+    vao.layout = null;
+  };
+  gl.vertexAttribDivisor = (l, d) => {
+    att(l).dv = d;
+    vao.layout = null;
+  };
   const VF = (a) => {
     if (a.t === K.FLOAT) return [a.n === 1 ? 'float32' : 'float32x' + a.n, 4 * a.n];
     if (a.t === K.BYTE) return [(a.nm ? 'snorm8x' : 'sint8x') + a.n, a.n];
@@ -226,7 +275,7 @@ export async function createGLW(cv) {
 
   // ----- textures and samplers
   const units = [];
-  let unit = 0;
+  let unit = 0, textureVersion = 0;
   const T2 = K.TEXTURE_2D,
     TA = K.TEXTURE_2D_ARRAY,
     T3 = K.TEXTURE_3D;
@@ -246,11 +295,13 @@ export async function createGLW(cv) {
   gl.createTexture = () => ({ id: nid++, g: null, p: P0(), views: new Map(), smp: null });
   gl.activeTexture = (u) => (unit = u - K.TEXTURE0);
   gl.bindTexture = (t, x) => {
-    (units[unit] || (units[unit] = {}))[t] = x;
+    const u = units[unit] || (units[unit] = {});
+    if (u[t] !== x) textureVersion++;
+    u[t] = x;
     if (x && !x.kind) x.kind = kindOf[t];
   };
   const curTex = (t) => units[unit] && units[unit][t];
-  function alloc(x, t, levels, ifm, w, h, d, samples = 1) {
+  function alloc(x, t, levels, ifm, w, h, d, samples = 1, transient = false) {
     const [f, bpp] = FMT[ifm];
     if (x.g) bury(x.g);
     x.kind = kindOf[t] || '2d';
@@ -261,15 +312,16 @@ export async function createGLW(cv) {
       mipLevelCount: levels,
       sampleCount: samples,
       dimension: x.kind === '3d' ? '3d' : '2d',
-      usage:
+      usage: transient ? TU.RENDER_ATTACHMENT | (TU.TRANSIENT_ATTACHMENT || 0) :
         TU.TEXTURE_BINDING | TU.RENDER_ATTACHMENT | (isDepth(f) || samples > 1 ? 0 : TU.COPY_SRC | TU.COPY_DST),
     });
+    textureVersion++;
     x.views.clear();
     x.ser = 0;
   }
   gl.texStorage2D = (t, l, ifm, w, h) => alloc(curTex(t), t, l, ifm, w, h, 1);
   gl.texStorage3D = (t, l, ifm, w, h, d) => alloc(curTex(t), t, l, ifm, w, h, d);
-  function upload(x, lv, ox, oy, w, h, ty, data) {
+  function upload(x, lv, ox, oy, w, h, ty, data, oz = 0, d = 1) {
     if (!data) return;
     beforeWrite(x);
     let src = data;
@@ -277,8 +329,8 @@ export async function createGLW(cv) {
       src = new Uint16Array(data.length);
       for (let i = 0; i < data.length; i++) src[i] = f2h(data[i]);
     }
-    const u8 = new Uint8Array(src.buffer, src.byteOffset, w * h * x.bpp);
-    dev.queue.writeTexture({ texture: x.g, mipLevel: lv, origin: [ox, oy, 0] }, u8, { bytesPerRow: w * x.bpp, rowsPerImage: h }, [w, h, 1]);
+    const u8 = new Uint8Array(src.buffer, src.byteOffset, w * h * d * x.bpp);
+    dev.queue.writeTexture({ texture: x.g, mipLevel: lv, origin: [ox, oy, oz] }, u8, { bytesPerRow: w * x.bpp, rowsPerImage: h }, [w, h, d]);
   }
   gl.texImage2D = (t, lv, ifm, w, h, b, f, ty, data) => {
     const x = curTex(t);
@@ -286,17 +338,21 @@ export async function createGLW(cv) {
     upload(x, lv, 0, 0, w, h, ty, data);
   };
   gl.texSubImage2D = (t, lv, ox, oy, w, h, f, ty, data) => upload(curTex(t), lv, ox, oy, w, h, ty, data);
+  gl.texSubImage3D = (t, lv, ox, oy, oz, w, h, d, f, ty, data) => upload(curTex(t), lv, ox, oy, w, h, ty, data, oz, d);
   gl.texParameteri = gl.texParameterf = (t, k, v) => {
     const x = curTex(t);
     if (k === 0x84fe) x.p.aniso = v;
     else x.p[k] = v;
+    textureVersion++;
     x.smp = null;
   };
   // as in WebGL, a deleted texture is unbound from every unit (sampling it then reads as empty)
   gl.deleteTexture = (x) => {
     if (!x) return;
     bury(x.g);
+    textureVersion++;
     x.g = null;
+    x.views.clear();
     for (const u of units) if (u) for (const t in u) if (u[t] === x) u[t] = null;
   };
   gl.pixelStorei = () => {};
@@ -363,12 +419,13 @@ export async function createGLW(cv) {
   };
 
   // ----- mipmaps: each level a linear 2x2 average of the one above, per layer
-  const mipMod = dev.createShaderModule({
-    code: `@group(0) @binding(0) var t: texture_2d<f32>; @group(0) @binding(1) var s: sampler;
+  const mipSource = `@group(0) @binding(0) var t: texture_2d<f32>; @group(0) @binding(1) var s: sampler;
 struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> O { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 4. - 1.; return O(vec4f(q, 0., 1.), vec2f(q.x * .5 + .5, .5 - q.y * .5)); }
-@fragment fn fs(o: O) -> @location(0) vec4f { return textureSampleLevel(t, s, o.u, 0.); }`,
-  });
+@fragment fn fs(o: O) -> @location(0) vec4f { return textureSampleLevel(t, s, o.u, 0.); }
+${roundRGB}
+@fragment fn packed(o: O) -> @location(0) vec4f { return roundHDR(textureSampleLevel(t, s, o.u, 0.)); }`;
+  const mipMod = dev.createShaderModule({ code: mipSource });
   const mipPipe = {},
     linS = dev.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   gl.generateMipmap = (t) => {
@@ -379,7 +436,7 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
       (mipPipe[x.f] = dev.createRenderPipeline({
         layout: 'auto',
         vertex: { module: mipMod, entryPoint: 'vs' },
-        fragment: { module: mipMod, entryPoint: 'fs', targets: [{ format: x.f }] },
+        fragment: { module: mipMod, entryPoint: x.f === 'rg11b10ufloat' ? 'packed' : 'fs', targets: [{ format: x.f }] },
         primitive: { topology: 'triangle-list' },
       }));
     const n = x.kind === '2d-array' ? x.d : 1;
@@ -389,16 +446,15 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
           colorAttachments: [{ view: view(x, '2d', l, 1, a, 1).g, loadOp: 'clear', storeOp: 'store' }],
         });
         ps.setPipeline(p);
-        ps.setBindGroup(
-          0,
-          dev.createBindGroup({
-            layout: p.getBindGroupLayout(0),
-            entries: [
-              { binding: 0, resource: view(x, '2d', l - 1, 1, a, 1).g },
-              { binding: 1, resource: linS },
-            ],
-          }),
-        );
+        const src = view(x, '2d', l - 1, 1, a, 1);
+        src.mipmapGroup ??= dev.createBindGroup({
+          layout: p.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: src.g },
+            { binding: 1, resource: linS },
+          ],
+        });
+        ps.setBindGroup(0, src.mipmapGroup);
         ps.draw(3);
         ps.end();
       }
@@ -426,6 +482,14 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
   gl.framebufferTexture2D = (t, a, tt, x, l) => setAtt(a, x && { x, l, layer: 0 });
   gl.framebufferTextureLayer = (t, a, x, l, layer) => setAtt(a, x && { x, l, layer });
   gl.createRenderbuffer = () => ({ id: nid++, g: null, p: P0(), views: new Map(), kind: '2d' });
+  // WebGPU A2C requires an alpha-bearing target at location 0. Keep that
+  // output transient, with a zero write mask, and store packed RGB in target 1.
+  gl._coverageTarget = (f, w, h, count) => {
+    const x = gl.createRenderbuffer();
+    alloc(x, T2, 1, K.RGBA8, w, h, 1, count, true);
+    f.coverage = { x, l: 0, layer: 0 };
+    return x;
+  };
   gl.bindRenderbuffer = (t, r) => (rbCur = r);
   gl.renderbufferStorage = (t, ifm, w, h) => alloc(rbCur, T2, 1, ifm, w, h, 1);
   gl.renderbufferStorageMultisample = (t, n, ifm, w, h) => alloc(rbCur, T2, 1, ifm, w, h, 1, Math.max(1, n));
@@ -436,7 +500,13 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
   };
   gl.readBuffer = () => {};
   gl.deleteFramebuffer = () => {};
-  gl.deleteRenderbuffer = (r) => r && bury(r.g);
+  gl.deleteRenderbuffer = (r) => {
+    if (!r) return;
+    bury(r.g);
+    r.g = null;
+    r.views.clear();
+    if (rbCur === r) rbCur = null;
+  };
   let canvasTex = null;
   const cvAtt = () => {
     if (!canvasTex) {
@@ -456,8 +526,17 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
 
   // ----- fixed-function state
   const cap = {};
-  gl.enable = (c) => (cap[c] = true);
-  gl.disable = (c) => (cap[c] = false);
+  // Recompute the pipeline key when the fixed-function state changes. Attribute
+  // layout, program and framebuffer changes are checked separately at draw time.
+  let stateVersion = 0;
+  gl.enable = (c) => {
+    if (!cap[c]) stateVersion++;
+    cap[c] = true;
+  };
+  gl.disable = (c) => {
+    if (cap[c]) stateVersion++;
+    cap[c] = false;
+  };
   let depthMask = true,
     depthFunc = K.LESS,
     cmask = [true, true, true, true],
@@ -466,12 +545,12 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
     cc = [0, 0, 0, 0];
   const vp = [0, 0, cv.width, cv.height],
     sc = [0, 0, cv.width, cv.height];
-  gl.depthMask = (m) => (depthMask = m);
-  gl.depthFunc = (f) => (depthFunc = f);
-  gl.colorMask = (r, g, b, a) => (cmask = [r, g, b, a]);
-  gl.blendFuncSeparate = (a, b, c, d) => (bf = [a, b, c, d]);
-  gl.blendFunc = (a, b) => (bf = [a, b, a, b]);
-  gl.polygonOffset = (f, u) => (poff = [f, u]);
+  gl.depthMask = (m) => { stateVersion++; depthMask = m; };
+  gl.depthFunc = (f) => { stateVersion++; depthFunc = f; };
+  gl.colorMask = (r, g, b, a) => { stateVersion++; cmask = [r, g, b, a]; };
+  gl.blendFuncSeparate = (a, b, c, d) => { stateVersion++; bf = [a, b, c, d]; };
+  gl.blendFunc = (a, b) => gl.blendFuncSeparate(a, b, a, b);
+  gl.polygonOffset = (f, u) => { stateVersion++; poff = [f, u]; };
   gl.clearColor = (r, g, b, a) => (cc = [r, g, b, a]);
   gl.viewport = (x, y, w, h) => {
     vp[0] = x;
@@ -486,8 +565,7 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
     sc[2] = w;
     sc[3] = h;
   };
-  let vpDirty = true,
-    scKey = '';
+  let vpDirty = true, scX, scY, scW, scH;
   const CMP = {
     [K.NEVER]: 'never',
     [K.LESS]: 'less',
@@ -522,6 +600,7 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
       id,
       vm: dev.createShaderModule({ code: s.vs, label: id + '.vs' }),
       fm: dev.createShaderModule({ code: s.fs, label: id + '.fs' }),
+      demandSource: s.probe,
       U: s.U,
       size: s.size,
       tex: s.tex.map((t) => ({ ...t, u: UN[t.n], tt: t.k === '3d' ? T3 : t.k === '2d-array' ? TA : T2 })),
@@ -545,11 +624,10 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
   };
   gl._check = async () => {
     const bad = [];
-    for (const p of progs)
-      for (const m of [p.vm, p.fm]) {
-        const i = await m.getCompilationInfo();
-        for (const e of i.messages) if (e.type === 'error') bad.push(m.label + ':' + e.lineNum + ' ' + e.message);
-      }
+    await Promise.all(progs.flatMap(p => [p.vm, p.fm]).map(async m => {
+      const i = await m.getCompilationInfo();
+      for (const e of i.messages) if (e.type === 'error') bad.push(m.label + ':' + e.lineNum + ' ' + e.message);
+    }));
     if (bad.length) throw Error(bad.slice(0, 4).join('\n'));
   };
   let prog = null;
@@ -583,6 +661,13 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
   gl.getUniformLocation = (p, n) => p.loc(n);
 
   // ----- passes
+  // Assign before binding a multisampled framebuffer. Keep the samples if
+  // another pass may load them (water over the opaque scene).
+  gl._resolveTo = (f, dst, discard = false) => {
+    f.resolve = dst?.col[0];
+    f.discard = discard;
+    f.ver++;
+  };
   function beginPass(f, clr) {
     endPass();
     const { cols, dep } = targetsOf(f);
@@ -592,10 +677,19 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
       const c = clr && clr.c ? clr.c : null;
       const o = { view: attView(a).g, loadOp: c ? 'clear' : 'load', storeOp: 'store' };
       if (c) o.clearValue = c;
+      if (i === 0 && f.resolve) {
+        touch(f.resolve.x);
+        o.resolveTarget = attView(f.resolve).g;
+        if (f.discard) o.storeOp = 'discard';
+      }
 
       if (a.x.kind === '3d') o.depthSlice = a.layer;
       return o;
     });
+    if (f.coverage) {
+      cols.unshift(f.coverage);
+      ca.unshift({ view: attView(f.coverage).g, loadOp: 'clear', storeOp: 'discard' });
+    }
     const d = {
       colorAttachments: ca,
     };
@@ -620,8 +714,11 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
     passDep = dep;
     passSamples = a0.x.samples;
     vpDirty = true;
-    scKey = '';
+    scW = -1;
     curPipe = null;
+    currentGroup = null;
+    currentIndex = null;
+    currentVB.length = currentOffset.length = 0;
   }
   let passVer = 0,
     passW = 0,
@@ -652,10 +749,12 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
       w = Math.max(0, Math.min(passW, sc[0] + sc[2]) - x);
       h = Math.max(0, Math.min(passH, sc[1] + sc[3]) - y);
     }
-    const k = x + ',' + y + ',' + w + ',' + h;
-    if (k !== scKey) {
+    if (x !== scX || y !== scY || w !== scW || h !== scH) {
       pass.setScissorRect(x, y, w, h);
-      scKey = k;
+      scX = x;
+      scY = y;
+      scW = w;
+      scH = h;
     }
     return w > 0 && h > 0;
   }
@@ -704,7 +803,10 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
     bglCache = new Map(),
     bgCache = new Map();
   let nDraw = 0;
-  function texBinding(p, nf) {
+  // Most scene draws share their texture set. Reuse it only within the same
+  // encoder so touch() still protects writes that may need a queue submission.
+  function texBinding(p) {
+    if (p.texVersion === textureVersion && p.texSerial === serial) return p.binding;
     let sig = '';
     const ent = [];
     for (const t of p.tex) {
@@ -745,18 +847,19 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
       if (bgCache.size > 4096) bgCache.clear();
       bgCache.set(key, (bg = dev.createBindGroup({ layout: bgl, entries: res })));
     }
-    return [bgl, bg, sig];
+    p.texVersion = textureVersion;
+    p.texSerial = serial;
+    return (p.binding = [bgl, bg, sig]);
   }
   function vertexLayout(p) {
-    const slots = [],
-      bufs = [];
+    if (vao.layout && vao.program === p) return vao.layout;
+    const slots = [];
     let key = '';
     for (const [loc] of p.attrs) {
       const a = vao.at[loc];
       if (!a || !a.en || !a.b) {
         key += 'z' + loc + ';';
         slots.push({ arrayStride: 0, stepMode: 'instance', attributes: [{ shaderLocation: loc, format: 'float32x4', offset: 0 }] });
-        bufs.push([ZB, 0]);
         continue;
       }
       const [fmt, sz] = VF(a),
@@ -773,44 +876,68 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
       if (!s) {
         s = { b: a.b, base: a.of, arrayStride: st, stepMode: step, attributes: [] };
         slots.push(s);
-        bufs.push([a.b, a.of]);
       }
       s.attributes.push({ shaderLocation: loc, format: fmt, offset: a.of - s.base });
     }
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
       if (s.b) {
-        touch(s.b);
-        bufs[i][0] = s.b.g;
         key += s.arrayStride + s.stepMode[0] + s.attributes.map((t) => t.shaderLocation + t.format + '@' + t.offset).join(',') + ';';
       }
     }
-    return [slots, bufs, key];
+    vao.program = p;
+    return (vao.layout = [slots, key]);
   }
+  const currentVB = [], currentOffset = [], uniformOffset = new Uint32Array(1);
+  let currentGroup, currentIndex, currentIndexType, lastDraw;
+  let reflection;
+  gl._probeWater = (rf, ms) => {
+    endPass();
+    if (used + UMAX > ARENA) flush();
+    const [bgl, textures] = texBinding(prog);
+    if (!BG0) BG0 = dev.createBindGroup({ layout: BGL0, entries: [{ binding: 0, resource: { buffer: arena, size: UMAX } }] });
+    const v = vao.at[0].b;
+    touch(v);
+    stage.set(prog.u8, used);
+    touch(ms.dep.x);
+    reflection ??= createReflectionDemand(dev, prog.demandSource);
+    reflection.write(E(), rpass, rf, prog, BGL0, bgl, BG0, used, textures, v.g, attView(ms.dep).g);
+    used += Math.ceil(Math.max(prog.size, 16) / 256) * 256;
+  };
+  gl._blockWater = () => reflection.block(pass, passCols[0].x.f, passDep.x.f);
+
   function draw(mode, count, inst, idx, first) {
     if (count <= 0 || inst <= 0) return;
     if (!prog) return;
+    // Avoid starting a discard-on-resolve pass before we have uniform space.
+    if (used + UMAX > ARENA) flush();
     ensurePass();
     const P = drawFb.canvas && prog.cv ? prog.cv : prog;
     // measurement: __dbg.triv = ['leaf', ...] shades those programs with a constant colour
     const TV = window.__dbg && window.__dbg.triv && window.__dbg.triv.includes(P.id);
     if (!applyVS()) return;
-    const nf = 0;
-    const [bgl, bg, sig] = texBinding(P, nf);
-    const [slots, bufs, vkey] = vertexLayout(P);
+    const [bgl, bg, sig] = texBinding(P);
+    const [slots, vkey] = vertexLayout(P);
+    const format = idx?.f;
+    const repeat = curPipe && lastDraw.p === P && lastDraw.vkey === vkey && lastDraw.sig === sig &&
+      lastDraw.state === stateVersion && lastDraw.mode === mode && lastDraw.format === format && lastDraw.tv === TV;
     const dt = cap[K.DEPTH_TEST] && !!passDep,
       bl = !!cap[K.BLEND],
       a2c = !!cap[K.SAMPLE_ALPHA_TO_COVERAGE] && passSamples > 1,
       po = !!cap[K.POLYGON_OFFSET_FILL];
-    const key =
+    const key = repeat ? lastDraw.key :
       P.id + '|' + sig + '|' + vkey + '|' + mode + '|' + passFmt + '|' + (dt ? depthMask + '' + depthFunc : '-') + '|' +
       (bl ? bf.join(',') : '-') + '|' + (TV ? 'T' : '') + a2c + '|' + cmask.join('') + '|' + (po ? poff.join(',') : '-') + '|' + (idx ? idx.f : '');
-    let pl = pipeCache.get(key);
+    let pl = repeat ? curPipe : pipeCache.get(key);
+    if (!repeat) lastDraw = { p: P, vkey, sig, state: stateVersion, mode, format, tv: TV, key };
     if (!pl) {
       const wm = (cmask[0] ? 1 : 0) | (cmask[1] ? 2 : 0) | (cmask[2] ? 4 : 0) | (cmask[3] ? 8 : 0);
+      const packed = !!drawFb.coverage;
+      const compact = passCols.some((a) => a?.x.f === 'rg11b10ufloat');
+      const entryPoint = packed ? 'coverageHDR' : compact ? 'packedHDR' : 'main';
       const targets = passCols.map((a, i) => {
         if (!a) return null;
-        const t = { format: a.x.f, writeMask: i < P.outs ? wm : 0 };
+        const t = { format: a.x.f, writeMask: packed ? i === 1 ? wm : 0 : i < P.outs ? wm : 0 };
         if (bl && (a.x.f !== 'r32float' || F32B))
           t.blend = {
             color: { srcFactor: BF[bf[0]], dstFactor: BF[bf[1]], operation: 'add' },
@@ -821,10 +948,17 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
       const d = {
         layout: bgl.pl,
         vertex: { module: P.vm, entryPoint: 'main', buffers: slots.map((s) => ({ arrayStride: s.arrayStride, stepMode: s.stepMode, attributes: s.attributes })) },
-        fragment: TV ? { module: trivMod(P.outs), entryPoint: 'main', targets } : { module: P.fm, entryPoint: 'main', targets },
+        fragment: TV ? { module: trivMod(packed ? 2 : P.outs), entryPoint: 'main', targets } : { module: P.fm, entryPoint, targets },
         primitive: { topology: mode === K.TRIANGLE_STRIP ? 'triangle-strip' : 'triangle-list', frontFace: 'cw', cullMode: 'none' },
         multisample: { count: passSamples, alphaToCoverageEnabled: a2c },
       };
+      // Solid shadow casters need only the vertex shader. The leaf
+      // shadow pipeline keeps its alpha-discard fragment stage.
+      if (P.id === 'treeS' || P.id === 'solidS' || P.id === 'twigS') {
+        // Reusing the solid depth shader in a colour pass still requires
+        // matching targets. All colour writes are masked off for this draw.
+        d.fragment = targets.some(Boolean) ? { module: trivMod(targets.length), entryPoint: 'main', targets } : undefined;
+      }
       if (passDep)
         d.depthStencil = {
           format: passDep.x.f,
@@ -841,23 +975,35 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
       curPipe = pl;
     }
     // uniforms
-    if (used + UMAX > ARENA) {
-      flush();
-      return draw(mode, count, inst, idx, first);
-    }
     if (!BG0) BG0 = dev.createBindGroup({ layout: BGL0, entries: [{ binding: 0, resource: { buffer: arena, size: UMAX } }] });
     stage.set(P === prog ? P.u8 : prog.u8, used);
-    pass.setBindGroup(0, BG0, [used]);
+    uniformOffset[0] = used;
+    pass.setBindGroup(0, BG0, uniformOffset, 0, 1);
     used += Math.ceil(Math.max(P.size, 16) / 256) * 256;
-    pass.setBindGroup(1, bg);
-    for (let i = 0; i < bufs.length; i++) pass.setVertexBuffer(i, bufs[i][0], bufs[i][1]);
+    if (currentGroup !== bg) {
+      pass.setBindGroup(1, bg);
+      currentGroup = bg;
+    }
+    for (let i = 0; i < slots.length; i++) {
+      // bufferData can replace the backing GPUBuffer without changing the VAO.
+      const b = slots[i].b, buffer = b ? b.g : ZB, offset = slots[i].base || 0;
+      if (b) touch(b);
+      if (currentVB[i] === buffer && currentOffset[i] === offset) continue;
+      pass.setVertexBuffer(i, buffer, offset);
+      currentVB[i] = buffer;
+      currentOffset[i] = offset;
+    }
     if (idx) {
       touch(idx.b);
-      pass.setIndexBuffer(idx.b.g, idx.f);
+      if (idx.b.g !== currentIndex || idx.f !== currentIndexType) {
+        pass.setIndexBuffer(idx.b.g, idx.f);
+        currentIndex = idx.b.g;
+        currentIndexType = idx.f;
+      }
       pass.drawIndexed(count, inst, first, 0, 0);
     } else pass.draw(count, inst, first, 0);
     nDraw++;
-    if (gl._log) gl._log.push([P.id, drawFb.id, count, inst, first, P.U.uTr ? Array.from(prog.f32.subarray(P.U.uTr[0] >> 2, (P.U.uTr[0] >> 2) + 4)).map((v) => +v.toFixed(2)).join(',') : '', key, bufs.map((b) => b[0].size + '@' + b[1]).join(' '), idx && idx.b.size + ':' + idx.b.g.size, P.U.uTg ? Array.from(prog.f32.subarray(P.U.uTg[0] >> 2, (P.U.uTg[0] >> 2) + 4)).map((v) => +v.toFixed(3)).join(',') : '']);
+    if (gl._log) gl._log.push([P.id, drawFb.id, count, inst, first, P.U.uTr ? Array.from(prog.f32.subarray(P.U.uTr[0] >> 2, (P.U.uTr[0] >> 2) + 4)).map((v) => +v.toFixed(2)).join(',') : '', key, slots.map((s) => (s.b ? s.b.g : ZB).size + '@' + (s.base || 0)).join(' '), idx && idx.b.size + ':' + idx.b.g.size, P.U.uTg ? Array.from(prog.f32.subarray(P.U.uTg[0] >> 2, (P.U.uTg[0] >> 2) + 4)).map((v) => +v.toFixed(3)).join(',') : '']);
   }
   const trivMods = {};
   const trivMod = (n) =>
@@ -872,17 +1018,51 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
   gl.drawElements = (m, n, t, o) => draw(m, n, 1, { b: vao.el, f: IDX[t][0] }, o / IDX[t][1]);
   gl.drawElementsInstanced = (m, n, t, o, i) => draw(m, n, i, { b: vao.el, f: IDX[t][0] }, o / IDX[t][1]);
 
-  // ----- blits: MSAA colour resolves in a pass of its own, MSAA depth through a shader reading sample 0
+  // ----- blits: explicit colour resolve fallback, MSAA depth through a shader reading sample 0
+  // The post chain only samples depth. It need not be a depth attachment
+  // itself, which allows a regular R32Float write in the resolve shader.
+  gl._resolveDepthTo = (f, x) => (f.colorDepth = { x, l: 0, layer: 0 });
   const dresMod = dev.createShaderModule({
     code: `@group(0) @binding(0) var t: texture_depth_multisampled_2d;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 4. - 1.; return vec4f(q, 0., 1.); }
-@fragment fn fs(@builtin(position) p: vec4f) -> @builtin(frag_depth) f32 { return textureLoad(t, vec2i(p.xy), 0); }`,
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) f32 { return textureLoad(t, vec2i(p.xy), 0); }`,
   });
-  let dresPipe = null;
-  gl.blitFramebuffer = (sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask) => {
+  let dresPipe = null, mergedResolve = null, wetResolve = null;
+  gl.blitFramebuffer = (sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter, local = false) => {
     endPass();
     const s = targetsOf(readFb),
       d = targetsOf(drawFb);
+    if (readFb.coverage && (mask & K.COLOR_BUFFER_BIT) && (mask & K.DEPTH_BUFFER_BIT)) {
+      // Combine depth extraction and a full-precision color average. The
+      // four samples are read here instead of a separate hardware resolve.
+      const input = s.cols[0], output = d.cols[0], depth = drawFb.colorDepth;
+      touch(input.x);
+      touch(output.x);
+      touch(s.dep.x);
+      touch(depth.x);
+      if (!mergedResolve) {
+        const module = dev.createShaderModule({ code: resolveRGB, label: 'resolve.packed' });
+        const fragment = { module, entryPoint: 'fs', targets: [{ format: output.x.f }, { format: depth.x.f }] };
+        mergedResolve = dev.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vs' }, fragment });
+        wetResolve = dev.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vsWet' }, fragment,
+          primitive: { topology: 'triangle-strip' } });
+      }
+      const pass = rpass({ colorAttachments: [output, depth].map((a) =>
+        ({ view: attView(a).g, loadOp: local ? 'load' : 'clear', storeOp: 'store' })) });
+      const src = attView(s.dep);
+      const pipe = local ? wetResolve : mergedResolve, name = local ? 'wetGroup' : 'resolveGroup';
+      if (!src[name]) {
+        const entries = [{ binding: 0, resource: attView(input).g }, { binding: 1, resource: src.g }];
+        if (local) entries.push({ binding: 2, resource: { buffer: reflection.mask } });
+        src[name] = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
+      }
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, src[name]);
+      if (local) pass.draw(4, Math.ceil(input.x.w / 64) * Math.ceil(input.x.h / 64));
+      else pass.draw(3);
+      pass.end();
+      return;
+    }
     if (mask & K.COLOR_BUFFER_BIT) {
       const a = s.cols[0] || readFb.col[0],
         b = d.cols[0];
@@ -900,24 +1080,25 @@ struct O { @builtin(position) p: vec4f, @location(0) u: vec2f };
           [sx1 - sx0, sy1 - sy0, 1],
         );
     }
-    if (mask & K.DEPTH_BUFFER_BIT && s.dep && d.dep) {
+    const depth = drawFb.colorDepth;
+    if (mask & K.DEPTH_BUFFER_BIT && s.dep && depth) {
       touch(s.dep.x);
-      touch(d.dep.x);
+      touch(depth.x);
       dresPipe =
         dresPipe ||
         dev.createRenderPipeline({
           layout: 'auto',
           vertex: { module: dresMod, entryPoint: 'vs' },
-          fragment: { module: dresMod, entryPoint: 'fs', targets: [] },
+          fragment: { module: dresMod, entryPoint: 'fs', targets: [{ format: depth.x.f }] },
           primitive: { topology: 'triangle-list' },
-          depthStencil: { format: d.dep.x.f, depthWriteEnabled: true, depthCompare: 'always' },
         });
       const ps = rpass({
-        colorAttachments: [],
-        depthStencilAttachment: { view: attView(d.dep).g, depthLoadOp: 'load', depthStoreOp: 'store' },
+        colorAttachments: [{ view: attView(depth).g, loadOp: 'clear', storeOp: 'store' }],
       });
       ps.setPipeline(dresPipe);
-      ps.setBindGroup(0, dev.createBindGroup({ layout: dresPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: attView(s.dep).g }] }));
+      const src = attView(s.dep);
+      src.depthGroup ??= dev.createBindGroup({ layout: dresPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: src.g }] });
+      ps.setBindGroup(0, src.depthGroup);
       ps.draw(3);
       ps.end();
     }

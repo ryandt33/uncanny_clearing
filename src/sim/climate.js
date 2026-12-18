@@ -10,6 +10,7 @@ import { S, W } from './state';
 //   Temperature: the annual curve (as weather.js) plus a smooth anomaly that only slow years get.
 
 const DAY = 1 / 365;
+export const GALE_LENGTH = 0.008;
 export const STEP = 0.25 * DAY; // the ledger's fixed step: 6 h of season time
 export const nEvents = (yr = S.yr) => (yr <= 15 ? 1 : yr <= 60 ? 2 : yr <= 180 ? 3 : 4);
 const tAnn = (s) => 9.2 + 12.8 * Math.cos(TAU * (s - 0.4));
@@ -35,8 +36,11 @@ function winter(w, n) {
     wind.push({ u0: 0.82 + 0.16 * h(60 + i), dur: 0.007, k: 0.65 + 0.3 * h(70 + i), a: ang0 + (h(80 + i) - 0.5) * 1.2 });
   // autumn gales (u in this year's autumn, so stored as u - 1 offsets from w+1's frame: kept in w's own u)
   for (let i = 0; i < 2; i++)
-    wind.push({ u0: 0.6 + 0.07 * i + 0.05 * h(90 + i), dur: 0.008, k: 0.7 + 0.25 * h(95 + i), a: ang0 + (h(99 + i) - 0.5) * 0.8 });
-  v = { ev, wind, anom: n === 1 ? 0 : n === 2 ? 2.5 : 3.5, seed: w };
+    wind.push({ u0: 0.6 + 0.07 * i + 0.05 * h(90 + i), dur: GALE_LENGTH, k: 0.7 + 0.25 * h(95 + i), a: ang0 + (h(99 + i) - 0.5) * 0.8 });
+  // The two autumn gusts do not overlap. Keep their drop advances in
+  // chronological order for the inverse map used by falling leaves.
+  const gales = wind.slice(-2).flatMap(({ u0, k }) => [u0, 0.022 * k]);
+  v = { ev, wind, gales, anom: n === 1 ? 0 : n === 2 ? 2.5 : 3.5, seed: w };
   if (cache.size > 64) cache.clear();
   cache.set(key, v);
   return v;
@@ -87,15 +91,15 @@ export function windAt(T, n = nEvents()) {
   }
   return { k, a };
 }
+export const autumnGales = (T, n = nEvents()) => winter(wOf(T), n).gales;
 // autumn gales strip the crowns early: an offset on the leaf-drop timing (growth.js leafState, fld.fs shed) that
 // steps down across each gale, so the leaves left on the trees and the litter below move together
 export function leafShift(T, n = nEvents()) {
   const w = wOf(T),
     u = T - w;
   if (u < 0.55) return 0; // held to the year's end: dropping it would put shed leaves back on the crowns
-  let e = 0;
-  for (const g of winter(w, n).wind) if (g.u0 < 0.79) e -= 0.022 * g.k * ss(g.u0, g.u0 + g.dur, u);
-  return e;
+  const [a, advanceA, b, advanceB] = winter(w, n).gales;
+  return -advanceA * ss(a, a + GALE_LENGTH, u) - advanceB * ss(b, b + GALE_LENGTH, u);
 }
 // daily-mean air temperature (C)
 export function tMean(T, n = nEvents()) {

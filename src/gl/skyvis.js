@@ -27,23 +27,25 @@ export function svDensity(season) {
       j1 = Math.min(N - 1, Math.floor((z + rm + 80) / CELL)),
       k0 = Math.max(0, Math.floor(h0 / DY)),
       k1 = Math.min(K - 1, Math.floor(h1 / DY));
-    for (let k = k0; k <= k1; k++)
-      for (let j = j0; j <= j1; j++)
+    // A crown's horizontal cross-section depends only on height. Evaluate its
+    // profile twice per layer and reuse each squared distance for both samples.
+    const radius2 = (y) => (y < h0 || y > h1 ? -1 : rOf(y) ** 2);
+    for (let k = k0; k <= k1; k++) {
+      const lo = radius2((k + 0.25) * DY), hi = radius2((k + 0.75) * DY);
+      if (lo < 0 && hi < 0) continue;
+      for (let j = j0; j <= j1; j++) {
+        const z0 = (-80 + (j + 0.25) * CELL - z) ** 2, z1 = (-80 + (j + 0.75) * CELL - z) ** 2;
         for (let i = i0; i <= i1; i++) {
-          let c = 0;
-          for (let s = 0; s < 8; s++) {
-            const px = -80 + (i + 0.25 + 0.5 * (s & 1)) * CELL,
-              pz = -80 + (j + 0.25 + 0.5 * ((s >> 1) & 1)) * CELL,
-              py = (k + 0.25 + 0.5 * (s >> 2)) * DY;
-            if (py < h0 || py > h1) continue;
-            const r = rOf(py);
-            if ((px - x) ** 2 + (pz - z) ** 2 < r * r) c++;
-          }
+          const x0 = (-80 + (i + 0.25) * CELL - x) ** 2, x1 = (-80 + (i + 0.75) * CELL - x) ** 2;
+          const c = +(x0 + z0 < lo) + (x0 + z1 < lo) + (x1 + z0 < lo) + (x1 + z1 < lo)
+                  + (x0 + z0 < hi) + (x0 + z1 < hi) + (x1 + z0 < hi) + (x1 + z1 < hi);
           if (c) {
             const q = (k * N + j) * N + i;
             D[q] = Math.min(2, D[q] + (sg * c) / 8);
           }
         }
+      }
+    }
   };
   const tree = (t) => {
     const q = SP[t.k],

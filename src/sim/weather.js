@@ -138,7 +138,9 @@ export function env() {
   const X = xeno();
   let sE = mul(trans(sun), 24 * ss(-0.022, 0.03, sun[1])).map((v, i) => v * X.star[i]),
     mE = mul(trans(moon), 1);
-  const dk = 1 - ss(-0.22, -0.05, sun[1]);
+  // Moonlight builds while the upper atmosphere is still sunlit. Waiting until
+  // the Sun is three degrees below the horizon left a black gap at civil twilight.
+  const dk = 1 - ss(-0.16, 0.015, sun[1]);
   E.night = dk;
   {
     const l = lum(sE);
@@ -155,19 +157,27 @@ export function env() {
   E.LE = mul(E.LEc, thr * (day ? 1.35 : 1));
   E.sE = sE;
   E.day = day;
-  E.shK = day ? ss(-0.01, 0.05, sun[1]) : 0.72 * ss(0.55, 1, dk);
+  // Transmittance and disc visibility already attenuate low sunlight. Fading
+  // the shadow separately made the Sun shine straight through the tree line.
+  E.shK = day ? 1 : 0.72;
   const tw = ss(-0.28, 0.18, sun[1]);
-  const g = ss(0.1, 0.25, sun[1]);
-  const est = 0.012 + 0.1 * ss(-0.2, -0.04, sun[1]) + 0.45 * ss(-0.06, 0.12, sun[1]) + 1.35 * Math.max(sun[1], 0);
+  // Approximate the clearing’s average horizon. Most of its direct light is
+  // intercepted by the surrounding woods at low sun, well before sunset.
+  const direct = day ? 0.36 + 0.64 * ss(0.07, 0.36, sun[1]) : 1;
+  // Keep the meter's residual sky term in step with the lit atmosphere in
+  // pano.fs. When the upper atmosphere goes dark, the moon sets the key.
+  const shadowHeight = 0.5 * 6.36e6 * Math.min(0, sun[1]) ** 2;
+  const est = 0.012 + 0.1 * Math.exp(-shadowHeight / 16000) + 0.45 * ss(-0.06, 0.12, sun[1]) + 1.35 * Math.max(sun[1], 0);
   const amb = est * (1 - 0.5 * W.dark) * (1 + 0.25 * W.cov);
-  E.key = lum(E.LE) * (1 - 0.45 * clamp(W.cov * 2, 0, 0.66)) * (0.065 + 0.27 * E.L[1]) + amb * 0.95;
+  E.skyKey = amb * 0.95; // diffuse term estimated by the incident meter, also logged by tools/bench/lighting.mjs
+  E.key = direct * lum(E.LE) * (1 - 0.45 * clamp(W.cov * 2, 0, 0.66)) * (0.065 + 0.27 * E.L[1]) + E.skyKey;
   E.exp =
     1.56 *
     Math.pow(E.key, -0.8) *
     lerp(0.78, 1, tw) *
     /* no snow-cover boost: incident metering already puts sunlit snow at zone VII-VIII */
     Math.pow(2, -1.8 * W.dark) * // bad weather stays lower-key (P8): the meter would expose rain like sun; eye and photographer let it go moody
-    (1 + 0.9 * ss(-0.24, -0.05, sun[1]) * (1 - ss(-0.02, 0.12, sun[1])));
+    (1 + 0.25 * ss(-0.12, -0.02, sun[1]) * (1 - ss(0, 0.12, sun[1])));
   E.season = s;
   E.g1 = keyc(s, [
     [0.04, [0.085, 0.105, 0.035]],
