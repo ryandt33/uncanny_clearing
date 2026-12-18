@@ -246,6 +246,7 @@ export function boot() {
           T: S.T,
           rs: R.rs,
           ql: R.ql,
+          quality: R.quality,
           avg,
           nf,
           planted: trees.filter((t) => t.user).length,

@@ -9,7 +9,7 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vK=ve
  float shade=clamp(can*1.2+g2.a*0.,0.,1.);float pf=clamp(shade*1.1+smoothstep(.6,.95,g2.r)*.34-.12,0.,1.)*(1.-m.a)*step(WY+.05,hh.r);float pb=smoothstep(.35,.8,g2.r*.7+g2.b*.5)*.5*m.x;
  float ty=-1.;if(r3<pf*.85)ty=0.;else if(r3>1.-pb*.5)ty=r4<.6?1.:2.;float up=ty<.5?uPl.x:uPl.z;float fr=aG.x;
  if(ty<-.5||up<.04||max(abs(x.x),abs(x.y))>79.){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vK=vec2(0);return;}
- float md=uN.z;bool geo=md>.5&&md<1.5;float n=ty<.5?9.:7.;if(fr>=n||(md>1.5&&ty<.5)||(geo&&ty>.5)){gl_Position=vec4(2,2,2,1);return;}float a=r5*6.283+fr*2.39996+sin(fr*9.+r6*30.)*.3;float S=(ty<.5?.42+.50*r6:ty<1.5?.18+.22*r6:.30+.35*r6)*(.35+.65*up);S*=clamp((uN.x-float(iid))/(uN.x*.25),0.,1.);
+ float md=uN.z;bool geo=md>.5&&md<1.5;float n=ty<.5?9.:7.;if(fr>=n||(md>1.5&&md<2.5&&ty<.5)||((geo||md>2.5)&&ty>.5)){gl_Position=vec4(2,2,2,1);return;}float a=r5*6.283+fr*2.39996+sin(fr*9.+r6*30.)*.3;float S=(ty<.5?.42+.50*r6:ty<1.5?.18+.22*r6:.30+.35*r6)*(.35+.65*up);S*=clamp((uN.x-float(iid))/(uN.x*.25),0.,1.);
  float t=aG.z,w=aG.y;vec2 d=vec2(cos(a),sin(a));vec3 sd=vec3(-d.y,0,d.x);float el=ty<.5?mix(1.5,1.02,fract(fr*.37)):ty<1.5?.55+.4*fract(fr*.61):1.15;el*=mix(.35,1.,up);el+=.1*(1.-t);
  float cv=ty<.5?1.5:1.1;float an=el-cv*t*t*.75;vec2 q=vec2(0);
  if(geo){

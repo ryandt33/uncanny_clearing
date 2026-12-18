@@ -14,7 +14,7 @@ void main(){uint s=hs(uint(gl_InstanceID)+hs(uint(uCh.x+4096)+hs(uint(uCh.y+4096
     those chunks to the stems alone), and a mat of fallen leaves smothers the short blades under the crowns */
  bool stiff=tall&&float(gl_InstanceID)<.12*nb;if(sD>.1&&!stiff)H=0.;if(!tall&&H<.06+.07*FL.b)H=0.;if(!stiff&&fract(r6*7.31)<.85*smoothstep(.5,2.5,FL.b))H=0.;/* a thick fall of leaves flattens and smothers the sward under the crowns */
  if(H<.012||H*.92<sD||ht<WY+.03){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vC=vec4(0);vK=vec3(0);return;}
- float t=aG.z,w=(tall?.0026:.0034)*(1.+.5*r6)*wm*sz*(1.+5.*uPap)*(1.+(uAlF.z-1.)*uAlA.x*r4)/* alien: ribbon blades; cut paper: fewer, wider blades, each a strip of paper */;float a2=ang+1.57+(r6-.5);vec2 bd=vec2(cos(ang),sin(ang)),sd=vec2(cos(a2),sin(a2));
+ float t=aG.z,w=(tall?.0026:.0034)*(1.+.5*r6)*wm*sz*uN.y*(1.+5.*uPap)*(1.+(uAlF.z-1.)*uAlA.x*r4)/* alien: ribbon blades; cut paper: fewer, wider blades, each a strip of paper */;float a2=ang+1.57+(r6-.5);vec2 bd=vec2(cos(ang),sin(ang)),sd=vec2(cos(a2),sin(a2));
  float bn=(.2+.8*r5)*(tall?.5:tus>0.?1.15:.85)*uGs.z;
  float gu=textureLod(uTx,vec3(x*.02-uWd*uT*.035,5.),2.).a;vec2 wd=uWd*(uWind*(.25+1.5*smoothstep(.35,.7,gu))*(.8+.25*sin(uT*3.1+r3*20.)));
  vec2 of=(bd*bn*.75+wd*.62)*H*pow(t,1.8);float dr=dot(of,of)/max(H,.01)*.5;

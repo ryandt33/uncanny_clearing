@@ -46,6 +46,7 @@ import raysFs from './rays.fs.glsl?raw';
 import scene from './scene.glsl?raw';
 import shroomFs from './shroom.fs.glsl?raw';
 import shroomVs from './shroom.vs.glsl?raw';
+import skylightFs from './skylight.fs.glsl?raw';
 import skyFs from './sky.fs.glsl?raw';
 import skyVs from './sky.vs.glsl?raw';
 import solidFs from './solid.fs.glsl?raw';
@@ -106,6 +107,7 @@ export const SHADERS = {
   scene: scene,
   'shroom.fs': shroomFs,
   'shroom.vs': shroomVs,
+  'skylight.fs': skylightFs,
   'sky.fs': skyFs,
   'sky.vs': skyVs,
   'solid.fs': solidFs,

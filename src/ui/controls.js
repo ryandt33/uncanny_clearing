@@ -5,6 +5,7 @@ import { trees, tree } from '../world/layout';
 import { S, W, cam, cg, YM, flags, ST, STYLES, AL } from '../sim/state';
 import { randomSeed } from '../sim/alien';
 import { advanceClock } from '../sim/clock';
+import { saveQuality } from '../gl/quality';
 
 // The HUD and everything the visitor does: look, walk, zoom, plant, scrub time, change weather.
 // Saplings persist in localStorage. R is the renderer (camera for picking, ripples, the GI toggle).
@@ -297,6 +298,12 @@ export function createControls(R) {
   $('wx').onchange = (e) => {
     S.wx = e.target.value;
     flags.fast = 3;
+  };
+  const quality = $('quality');
+  quality.value = R.quality;
+  quality.onchange = () => {
+    R.setQuality(quality.value);
+    saveQuality(R.quality);
   };
   // style: a preset sets every control; moving a control makes the style Custom. The renderer eases toward ST.
   const sIn = [...document.querySelectorAll('#styd input')];

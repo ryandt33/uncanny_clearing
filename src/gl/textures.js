@@ -7,7 +7,6 @@ export function materialSize(gl) {
 // Textures painted once on the GPU at startup, the sky panoramas and the shadow atlas.
 export function createTextures(gl, { PG, h, bark = [] }) {
   const { tex, fbo, bt, VA0 } = h,
-    T2 = gl.TEXTURE_2D,
     AN = gl.getExtension('EXT_texture_filter_anisotropic');
   // scanned and procedural bark and soil, as tiling textures with mip levels
   // painted at 2048² where the GPU allows (about 0.6 GB for the three arrays), 1024² / 512² on small devices
@@ -44,7 +43,6 @@ export function createTextures(gl, { PG, h, bark = [] }) {
     [gl.TEXTURE_WRAP_T, gl.REPEAT],
   ])
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, a, b);
-  if (AN) gl.texParameterf(gl.TEXTURE_2D_ARRAY, AN.TEXTURE_MAX_ANISOTROPY_EXT, 12);
   // normal / roughness / cavity maps derived from those heights, and the painted leaves
   const arr = (u, w, h, l, n, id) => {
     const t = gl.createTexture();
@@ -73,12 +71,18 @@ export function createTextures(gl, { PG, h, bark = [] }) {
       [gl.TEXTURE_WRAP_T, cl],
     ])
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, a, b);
-    if (AN) gl.texParameterf(gl.TEXTURE_2D_ARRAY, AN.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     return t;
   };
-  arr(17, TR, TR, Math.log2(TR) + 1, 11, 'nrm'); // layer 10: bark grit
+  const normals = arr(17, TR, TR, Math.log2(TR) + 1, 11, 'nrm'); // layer 10: bark grit
   const LR = HI ? 2048 : 512;
-  arr(16, LR, LR, Math.log2(LR) + 1, 6, 'lf');
+  const leaves = arr(16, LR, LR, Math.log2(LR) + 1, 6, 'lf');
+  function filtering(limit = 16) {
+    if (!AN) return;
+    for (const [unit, map, max] of [[6, tX, 12], [16, leaves, 8], [17, normals, 8]]) {
+      bt(unit, map, gl.TEXTURE_2D_ARRAY);
+      gl.texParameterf(gl.TEXTURE_2D_ARRAY, AN.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(limit, max));
+    }
+  }
   // tiling 3D noise for the clouds
   const tN3 = gl.createTexture();
   bt(12, tN3, gl.TEXTURE_3D);
@@ -109,14 +113,20 @@ export function createTextures(gl, { PG, h, bark = [] }) {
       const t = tex(SW, SH, gl.RGBA16F, 0, 0, null, { mip: SW === 2048 ? 11 : 10, rep: 1 });
       return { t, f: fbo(t) };
     });
-  // shadow atlas
+  return { scanned, oakV, filtering, tX, tN3, pano, SW, SH };
+}
+
+// Reallocate only the shadow atlas when the user changes the lighting
+// budget. Painted materials, sky and tree geometry stay resident.
+export function createShadowAtlas(gl, { bt }, limit) {
+  const T2 = gl.TEXTURE_2D;
   const MX = gl.getParameter(gl.MAX_TEXTURE_SIZE),
-    SZ = MX >= 16384 && !LOWSKY ? 8192 : MX >= 8192 ? 4096 : MX >= 4096 ? 2048 : 1024, // per cascade; the atlas is 2·SZ × SZ
+    SZ = Math.min(limit, MX >= 16384 && !LOWSKY ? 8192 : MX >= 8192 ? 4096 : MX >= 4096 ? 2048 : 1024),
     compactDepth = gl.isGPU && window.__d16 !== 0,
     tS = gl.createTexture();
   bt(5, tS);
   // At D16 one representable step spans 4.21 / 5.55 mm on the inner /
-  // outer orthographic cascades. Keep the 8192² XY footprint of each.
+  // outer orthographic cascades. XY resolution is controlled independently.
   gl.texStorage2D(T2, 1, compactDepth ? gl.DEPTH_COMPONENT16 : gl.DEPTH_COMPONENT24, SZ * 2, SZ);
   for (const [a, b] of [
     [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
@@ -132,5 +142,5 @@ export function createTextures(gl, { PG, h, bark = [] }) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, T2, tS, 0);
   gl.drawBuffers([gl.NONE]);
   gl.readBuffer(gl.NONE);
-  return { scanned, oakV, tX, tN3, pano, SW, SH, SZ, tS, fSh, compactDepth };
+  return { SZ, tS, fSh, compactDepth };
 }

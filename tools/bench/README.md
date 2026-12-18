@@ -26,6 +26,18 @@ npm run bench:m1 -- --timers --cases pond,gale
 
 Visible mode uses normal browser pacing. Compare against its own baseline. The endurance run repeats the six routes in full until at least 1,200 seconds have elapsed. The WebGL2 run uses a separate backend. Optional GPU timestamps require device support. Start with the plain command to avoid instrumenting the first measurement.
 
+## Retina and fast years
+
+The original benchmark defaults to Ultra. Choose a preset and target size explicitly to reproduce the MacBook display test. The first command measures the six camera routes. The next two each traverse one simulated year facing the pond in a mature forest, starting with automatic weather. Change the frame count in proportion to the target simulation rate if you change `--fps`.
+
+```sh
+npm run bench:m1 -- --quality performance --sizes 3024x1964 --fps 30
+npm run bench:m1 -- --quality performance --sizes 3024x1964 --fps 30 --views years --cases y15 --frames 450
+npm run bench:m1 -- --quality performance --sizes 3024x1964 --fps 30 --views years --cases y4 --frames 120
+```
+
+The `years` views also include `y60`, `y180` and `y600`. Each case uses the same camera. At 30 simulation steps per second the frame budget is 33.33 ms. Report throughput and frame times separately. A short run from the opening view can be faster than a full year at age 30.
+
 ## Developer checks
 
 The [branch motion checks](../../docs/work/branch-motion.md) cover limb length, gusts and single-frame brightness reversals.

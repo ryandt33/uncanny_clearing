@@ -30,7 +30,7 @@ if(vP.y<uClip)discard;
   vec2 uv=vec2(.05+.91*vU.x,.5+.36*vU.y);
   vec4 needles=texture(uLfT,vec3(uv,4.),-1.25);
   float coverage=smoothstep(.025,.60,needles.a);
-  if(coverage<.1)discard;
+  if(coverage<coverageLimit(gl_FragCoord.xy,.1))discard;
 #endif
 #if defined(SPRAY) && defined(PRE)
   o=vec4(0,0,0,coverage);
@@ -86,13 +86,13 @@ if(vP.y<uClip)discard;
 #ifdef BAKE
  if(al<.5)discard;vec3 n=normalize(vN);o=vec4(1,clamp(vC.x*.7+.3*t.r,0.,1.),vC.y*(nd?.55+.45*t.g:1.),1);o1=vec4(dot(n,uBr)*.5+.5,n.y*.5+.5,0,1);
 #elif defined(PRE)
- if(al<.06)discard;o=vec4(0,0,0,al);
+ if(al<coverageLimit(gl_FragCoord.xy,.06))discard;o=vec4(0,0,0,al);
 #elif defined(SHADOW)
  if(al<.5)discard;
 #else
  vec3 n=normalize(vN),v=normalize(uCam-vP);float cav=1.;
 #ifndef OUTLINE
- if(al<.06)discard;
+ if(al<coverageLimit(gl_FragCoord.xy,.06))discard;
  float near=1.-smoothstep(.006,.035,px);
  if(near>.01){float e=1./512.;float gx=texture(uLfT,vec3(uv+vec2(e*1.5,0),L)).g-t.g,gy=texture(uLfT,vec3(uv+vec2(0,e*1.5),L)).g-t.g;mat3 M=cotan(n,vP,uv);float s=dot(cross(dFdx(vP),dFdy(vP)),v)>0.?1.:1.;n=normalize(n-(M[0]*gx+M[1]*gy)*near*(nd?1.6:1.0)*s);cav=mix(1.,.8+.3*t.g,near);}
  if(nd)n=normalize(n+cross(normalize(dFdx(vP)*dFdy(uv).y-dFdy(vP)*dFdx(uv).y+1e-9),n)*vU.y*-.5);

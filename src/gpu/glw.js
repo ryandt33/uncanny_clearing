@@ -49,7 +49,7 @@ export async function createGLW(cv) {
   let lost = null;
   dev.lost.then((i) => (lost = i));
 
-  const gl = { isGPU: true, dev, errs, canvas: cv };
+  const gl = { isGPU: true, apple: ad.info?.vendor === 'apple', dev, errs, canvas: cv };
   for (const k of Object.getOwnPropertyNames(WebGL2RenderingContext))
     if (/^[A-Z0-9_]+$/.test(k)) gl[k] = WebGL2RenderingContext[k];
   gl.canPackHDR = feats.includes('rg11b10ufloat-renderable');
@@ -130,12 +130,15 @@ export async function createGLW(cv) {
     }
     return compute ? E().beginComputePass(d) : E().beginRenderPass(d);
   };
-  let reduceBounds;
+  let reduceBounds, boundsAtlas;
   gl._shadowBounds = (atlas, output) => {
     endPass();
     touch(atlas);
     touch(output);
-    reduceBounds ??= createShadowBounds(dev, atlas.g, output.g);
+    if (boundsAtlas !== atlas.g) {
+      boundsAtlas = atlas.g;
+      reduceBounds = createShadowBounds(dev, atlas.g, output.g);
+    }
     reduceBounds(rpass);
   };
   // like the WebGL timer queries, a mark names the work since the previous mark
@@ -528,7 +531,13 @@ ${roundRGB}
   const cap = {};
   // Recompute the pipeline key when the fixed-function state changes. Attribute
   // layout, program and framebuffer changes are checked separately at draw time.
-  let stateVersion = 0;
+  let stateVersion = 0, terrestrial = false;
+  gl._earthLighting = (active) => {
+    if (active !== terrestrial) {
+      terrestrial = active;
+      stateVersion++;
+    }
+  };
   gl.enable = (c) => {
     if (!cap[c]) stateVersion++;
     cap[c] = true;
@@ -600,6 +609,8 @@ ${roundRGB}
       id,
       vm: dev.createShaderModule({ code: s.vs, label: id + '.vs' }),
       fm: dev.createShaderModule({ code: s.fs, label: id + '.fs' }),
+      standardVS: s.vs.includes('override terrestrial:'),
+      standardFS: s.fs.includes('override terrestrial:'),
       demandSource: s.probe,
       U: s.U,
       size: s.size,
@@ -925,8 +936,9 @@ ${roundRGB}
       bl = !!cap[K.BLEND],
       a2c = !!cap[K.SAMPLE_ALPHA_TO_COVERAGE] && passSamples > 1,
       po = !!cap[K.POLYGON_OFFSET_FILL];
+    const standard = terrestrial && (P.standardVS || P.standardFS);
     const key = repeat ? lastDraw.key :
-      P.id + '|' + sig + '|' + vkey + '|' + mode + '|' + passFmt + '|' + (dt ? depthMask + '' + depthFunc : '-') + '|' +
+      P.id + (standard ? '/earth' : '') + '|' + sig + '|' + vkey + '|' + mode + '|' + passFmt + '|' + (dt ? depthMask + '' + depthFunc : '-') + '|' +
       (bl ? bf.join(',') : '-') + '|' + (TV ? 'T' : '') + a2c + '|' + cmask.join('') + '|' + (po ? poff.join(',') : '-') + '|' + (idx ? idx.f : '');
     let pl = repeat ? curPipe : pipeCache.get(key);
     if (!repeat) lastDraw = { p: P, vkey, sig, state: stateVersion, mode, format, tv: TV, key };
@@ -967,6 +979,8 @@ ${roundRGB}
           depthBias: po ? Math.round(poff[1]) : 0,
           depthBiasSlopeScale: po ? poff[0] : 0,
         };
+      if (standard && P.standardVS) d.vertex.constants = { terrestrial: true };
+      if (standard && d.fragment?.module === P.fm && P.standardFS) d.fragment.constants = { terrestrial: true };
       pl = dev.createRenderPipeline(d);
       pipeCache.set(key, pl);
     }
@@ -1027,7 +1041,8 @@ ${roundRGB}
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 4. - 1.; return vec4f(q, 0., 1.); }
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) f32 { return textureLoad(t, vec2i(p.xy), 0); }`,
   });
-  let dresPipe = null, mergedResolve = null, wetResolve = null;
+  const depthPipes = new Map();
+  let mergedResolve = null, wetResolve = null;
   gl.blitFramebuffer = (sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter, local = false) => {
     endPass();
     const s = targetsOf(readFb),
@@ -1084,14 +1099,21 @@ ${roundRGB}
     if (mask & K.DEPTH_BUFFER_BIT && s.dep && depth) {
       touch(s.dep.x);
       touch(depth.x);
-      dresPipe =
-        dresPipe ||
-        dev.createRenderPipeline({
+      const samples = s.dep.x.samples;
+      let dresPipe = depthPipes.get(samples);
+      if (!dresPipe) {
+        const module = samples > 1 ? dresMod : dev.createShaderModule({
+          code: `@group(0) @binding(0) var t: texture_depth_2d;
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) f32 { return textureLoad(t, vec2i(p.xy), 0); }`,
+        });
+        dresPipe = dev.createRenderPipeline({
           layout: 'auto',
           vertex: { module: dresMod, entryPoint: 'vs' },
-          fragment: { module: dresMod, entryPoint: 'fs', targets: [{ format: depth.x.f }] },
+          fragment: { module, entryPoint: 'fs', targets: [{ format: depth.x.f }] },
           primitive: { topology: 'triangle-list' },
         });
+        depthPipes.set(samples, dresPipe);
+      }
       const ps = rpass({
         colorAttachments: [{ view: attView(depth).g, loadOp: 'clear', storeOp: 'store' }],
       });

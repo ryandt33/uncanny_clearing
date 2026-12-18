@@ -11,6 +11,16 @@ uniform vec4 uTr,uTg,uLf,uSp;uniform vec2 uBl;uniform vec4 uFal;uniform float uT
 out vec3 vP,vN;out vec2 vU;out vec4 vC;flat out float vTy;out float vLy;
 // keep a rank-rk element at thinning k (1 = keep all): fades out over a band that opens from zero width as k leaves 1
 float thin(float rk,float k){float e=1./max(k,1.),w=.2*e*min((k-1.)*4.,1.)+1e-5;return 1.-smoothstep(e-w,e,rk);}
+// A power-of-two stride keeps exactly the low ranks.
+float clusterFade(float ci){
+ if(uTh.x<=1.)return 1.;
+ uint id=uint(uTh.y+ci*uTh.z+.5);
+ id=((id&0x5555u)<<1)|((id>>1)&0x5555u);
+ id=((id&0x3333u)<<2)|((id>>2)&0x3333u);
+ id=((id&0x0f0fu)<<4)|((id>>4)&0x0f0fu);
+ id=((id&0xffu)<<8)|((id>>8)&0xffu);
+ return thin(float(id)/65536.,uTh.x);
+}
 uniform float uDbg;
 #if !defined(TWIG) && !defined(NDL) && !defined(OUTLINE)
 uniform vec4 uGales; // two (start, advance) pairs for the autumn in sim/climate.js
@@ -112,6 +122,7 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
   float rank=fract(rn*73.27+j*.618);
 #ifdef SPRAY
   if(rank>=uTg.w)s=0.;
+  s*=clusterFade(ci);
 #else
   if(rank<uTg.w)s=0.;
 #endif
@@ -189,13 +200,18 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
   group=mix(group,fract(group*7.61+ri*5.43),single);
   rank=uBl.y*max(.0001,fract(group+.009*(rn-.5)+.005*(ri-.5)));
  }
- float att=step(rank,keep),lg=step(.5,uFal.y)*aut*(1.-fl)*(1.-step(uBl.y,bud));
+ float att=step(rank,keep),lg=step(.001,uFal.y)*aut*(1.-fl)*(1.-step(uBl.y,bud));
+ // Shrink a stable subset of detached leaves at the edge of the flight
+ // radius. Their attached shape and their date of release are unchanged.
+ if(att<.5&&uFal.y<1.&&lg>.5){
+  float weight=smoothstep(0.,.18,1.18*uFal.y-fract(ri*47.7+rn*21.3));
+  if(weight<=.001)lg=0.;else s*=weight;
+ }
  // Only leaves the tree actually grew can detach. Preserve the spring bud
  // and blossom sequence independently of how groups leave in autumn.
  s*=max(mix(smoothstep(ri*1.1-.1,ri*1.1+.04,keep),max(att,lg),aut),fl);
 #ifndef CAST_LEAF
- {uint c=uint(uTh.y+ci*uTh.z+.5);c=((c&0x5555u)<<1)|((c>>1)&0x5555u);c=((c&0x3333u)<<2)|((c>>2)&0x3333u);c=((c&0x0F0Fu)<<4)|((c>>4)&0x0F0Fu);c=((c&0x00FFu)<<8)|((c>>8)&0x00FFu);
-  float rk=float(c&0xFFFFu)/65536.,kc=max(uTh.x,1.);s*=thin(rk,kc);} // distant clusters: bit-reversed rank matches the CPU stride
+ s*=clusterFade(ci);
 #endif
  s*=mix(1.,smoothstep(.10,.38,aP.y/max(uH*g,.05)+.25*ri),1.-smoothstep(.3,.65,g)); // a young tree's lower stem is bare
  if(s<.01){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;vLy=0.;return;}

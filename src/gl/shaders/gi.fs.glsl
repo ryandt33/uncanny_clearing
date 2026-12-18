@@ -11,15 +11,16 @@ void main(){vec2 u=gl_FragCoord.xy/uRes;float d=textureLod(uDp,u,0.).r;if(d>=.99
  vec2 dir=vec2(cos(a),sin(a));
  const mat2 turn=mat2(-.7373666964,.6754926758,-.6754926758,-.7373666964);
  float invR2=3./(R*R);
- for(int i=0;i<14;i++){
-  float k=(float(i)+j)/14.;
+ int taps=uLightScale>2.?10:14;
+ for(int i=0;i<taps;i++){
+  float k=(float(i)+j)/float(taps);
   vec2 offset=dir*(as*(sr*k*k)+2.*px);
   dir=turn*dir;
   vec2 q=u+offset;
   if(q.x<0.||q.y<0.||q.x>1.||q.y>1.)continue;
   // Angular footprint in half-resolution pixels. A fixed radius in each
   // mip keeps the far gathers local, even on an ultrawide display.
-  float lv=min(floor(log2(sr*uRes.y*k*k+1.))-uPyr,5.);
+  float lv=min(floor(log2(sr*(uRes.y*uLightScale*.5)*k*k+1.))-uPyr,5.);
   bool full=lv<0.;
   float dq=full?textureLod(uDp,q,0.).r:textureLod(uZp,q,lv).r;
   w+=1.;

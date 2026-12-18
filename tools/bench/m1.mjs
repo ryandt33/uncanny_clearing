@@ -12,6 +12,10 @@ const { values: options } = parseArgs({
     backend: { type: 'string', default: 'gpu' },
     frames: { type: 'string', default: '300' },
     seconds: { type: 'string', default: '0' },
+    sizes: { type: 'string', default: '1920x1080' },
+    fps: { type: 'string', default: '60' },
+    quality: { type: 'string', default: 'ultra' },
+    views: { type: 'string', default: 'routes' },
     cases: { type: 'string' },
     visible: { type: 'boolean' },
     timers: { type: 'boolean' },
@@ -30,12 +34,6 @@ const args = [
   'tools/bench/suite.mjs',
   '--mode',
   'motion',
-  '--views',
-  'routes',
-  '--sizes',
-  '1920x1080',
-  '--fps',
-  '60',
   '--out',
   out,
 ];
@@ -50,7 +48,7 @@ const server = await createServer({
 try {
   await server.listen();
   const url = server.resolvedUrls.local[0];
-  console.log('Testing 1920 × 1080 at full quality on', process.platform, process.arch);
+  console.log('Testing', options.sizes, options.quality, 'at', options.fps, 'fps on', process.platform, process.arch);
   const child = spawn(process.execPath, [...args, '--url', url], { stdio: 'inherit' });
   const [code] = await once(child, 'exit');
   if (code !== 0) {

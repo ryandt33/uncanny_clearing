@@ -19,6 +19,8 @@ import { createField } from './field';
 import { plantSlots } from './plantSlots';
 import { treeShadowTest } from './treeShadows';
 import { createShootCull } from './shootCull';
+import { initialQuality, profiles } from './quality';
+import { createShadowAtlas } from './textures';
 
 // Owns every GPU resource that changes with the frame: ground and canopy maps, render targets,
 // the shadow cascades, the sky painter, the draw passes and the post chain. One render() per frame.
@@ -27,9 +29,13 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     HF = gl.HALF_FLOAT,
     T2 = gl.TEXTURE_2D;
   const { tex, fbo, bt, VA0 } = h,
-    { tX, tN3, pano, SW, SH, SZ, tS, fSh } = tx,
+    { tX, tN3, pano, SW, SH } = tx,
     { MS, M, G2, HG } = ground;
   const { vSolid, nSolid, gA, gB, gC, gP, gF, shr, flw, vQ, mesh, impV, impVE, nImp, nImpE, PBA } = geo;
+  let quality = initialQuality(gl, TEST);
+  let budget = profiles[quality], optimized = quality !== 'ultra';
+  tx.filtering(budget.anisotropy);
+  let { SZ, tS, fSh, compactDepth } = createShadowAtlas(gl, h, budget.shadows);
   // ----- ground and canopy maps
   const tG2 = tex(MS, MS, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, G2),
     tH = tex(HS, HS, gl.RG16F, gl.RG, FLT, HG),
@@ -122,32 +128,69 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
   // shore pebble cover (world/pebbles.js): the ground draws its pebble texture from it only past the stones' reach
   const shore = buildShoreMap(solid.V, gl.getParameter(gl.MAX_TEXTURE_SIZE));
   const tPd = tex(shore.w, shore.h, gl.R8, gl.RED, gl.UNSIGNED_BYTE, shore.data);
-  const tDn = tex(SV.AT, SV.AT, gl.R8, gl.RED, gl.UNSIGNED_BYTE, null),
-    tSV = tex(SV.AT, SV.AT, gl.RGBA16F, gl.RGBA, HF, null),
-    fSV = { f: fbo(tSV), w: SV.AT, h: SV.AT };
-  let svKey = '',
+  const tDn = tex(SV.AT, SV.AT, gl.R8, gl.RED, gl.UNSIGNED_BYTE, null);
+  const volume = () => {
+    const t = tex(SV.AT, SV.AT, gl.RGBA16F, gl.RGBA, HF, null);
+    return { t, f: fbo(t), w: SV.AT, h: SV.AT };
+  };
+  let activeSV = volume(), nextSV, pendingSV, svA,
+    svKey = '', svRays = 0, svTime = -Infinity,
     svD = null,
     svC = [0.1, 0.22, 0.06],
     svCam = 1;
   function skyVol() {
     let g = 0;
     for (const t of trees) g += t.gc || 0;
-    const key = (Math.round(E.season * 200) / 200).toFixed(3) + '|' + g.toFixed(1);
-    if (key === svKey) return;
-    svKey = key;
-    const r = svDensity(E.season),
-      A = r.A;
-    svD = r.D;
-    svC = r.scat;
+    const rapid = optimized && S.play && S.yr <= 15;
+    const rows = rapid ? (S.yr <= 4 ? 40 : 20) : 10;
+    const key = Math.round(E.season * 200) + '|' + g.toFixed(1) + '|' + rows;
+    // The full 48-ray visibility bake can cost more than a frame. Spread
+    // gradual growth over several frames, then publish all layers at once.
+    // A scrub can cross an entire season before an old bake finishes.
+    // Restart from the new date and refresh all layers on a history reset.
+    const gradual = optimized && hist > 0;
+    const jumped = S.T < svTime || S.T - svTime > 0.12;
+    if (pendingSV && (!gradual || jumped || pendingSV.rows !== rows)) {
+      pendingSV = null;
+      svKey = '';
+    }
+    if (!pendingSV) {
+      if (key === svKey && (gradual || svRays === 48)) return;
+      svKey = key;
+      svTime = S.T;
+      const r = svDensity(E.season);
+      svD = r.D;
+      svC = r.scat;
+      // Tiny changes to isolated density samples do not justify another
+      // bake. Compare with the last baked atlas so differences accumulate.
+      // When slowing down or pausing, restore the full ray count.
+      const rays = gradual && rapid ? (S.yr <= 4 ? 12 : 20) : 48;
+      if (gradual && svRays >= rays && svA && !r.A.some((a, i) => Math.abs(a - svA[i]) > 1)) return;
+      pendingSV = { row: 0, rows: gradual ? rows : SV.AT, rays, data: r.A };
+      if (gradual) nextSV ??= volume();
+      bt(23, tDn);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(T2, 0, 0, 0, SV.AT, SV.AT, gl.RED, gl.UNSIGNED_BYTE, r.A);
+    }
     bt(23, tDn);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(T2, 0, 0, 0, SV.AT, SV.AT, gl.RED, gl.UNSIGNED_BYTE, A);
     bt(2, tH);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
+    const { row, rows: count, rays } = pendingSV;
+    if (gradual) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, row, SV.AT, count);
+    }
+    quad(PG.svol, gradual ? nextSV : activeSV, (u) => gl.uniform1f(u('uRays'), rays), gradual);
     gl.disable(gl.SCISSOR_TEST);
-    quad(PG.svol, fSV, () => {});
     bt(23, null);
+    pendingSV.row += count;
+    if (pendingSV.row >= SV.AT) {
+      svA = pendingSV.data;
+      svRays = rays;
+      if (gradual) [activeSV, nextSV] = [nextSV, activeSV];
+      pendingSV = null;
+    }
   }
 
   // ----- render targets
@@ -163,7 +206,28 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     // FULL: everything is drawn at its highest detail at every distance, so nothing changes as the camera approaches
     FULL = window.__full ?? !COARSE,
     tg = null;
-  const SAMP = Math.min(4, Math.max(...gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES), 0));
+  const maxSamples = Math.min(4, Math.max(...gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES), 0));
+  let SAMP = gl.isGPU ? budget.samples : maxSamples;
+  function setQuality(name) {
+    if (name === quality || !Object.hasOwn(profiles, name)) return;
+    quality = name;
+    budget = profiles[name];
+    optimized = quality !== 'ultra';
+    SAMP = gl.isGPU ? budget.samples : maxSamples;
+    tx.filtering(budget.anisotropy);
+    gl.deleteTexture(tS);
+    gl.deleteFramebuffer(fSh);
+    if (shm) for (const level of shm) if (level) {
+      gl.deleteTexture(level.t);
+      gl.deleteFramebuffer(level.f);
+    }
+    shm = null;
+    svKey = '';
+    pendingSV = null;
+    pebbleCamera = null;
+    ({ SZ, tS, fSh, compactDepth } = createShadowAtlas(gl, h, budget.shadows));
+    if (tg) targets(RW, RH);
+  }
   function targets(w, h) {
     if (tg) {
       for (const t of tg.tx) gl.deleteTexture(t);
@@ -173,12 +237,13 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     const o = { tx: [], rb: [], fb: [] };
     // Working-set reductions pay off at wide resolutions. Re-evaluate on
     // resize, including when moving between a laptop and a large display.
-    o.wide = gl.isGPU && w * h > 7_400_000;
-    const packed = gl.canPackHDR ? (window.__packed ?? (o.wide ? 7 : 0)) : 0;
+    o.single = gl.isGPU && SAMP === 1;
+    o.wide = gl.isGPU && !optimized && w * h > 7_400_000;
+    const packed = gl.canPackHDR && !o.single ? (window.__packed ?? (o.wide ? 7 : 0)) : 0;
     o.compact = !!(packed & 4);
     const sceneColor = packed & 4 ? gl.R11F_G11F_B10F : gl.RGBA16F;
     const T = (w, h, op, format = gl.RGBA16F) => {
-        const t = tex(w, h, format, format === gl.R16F ? gl.RED : gl.RGBA, HF, null, op);
+        const t = tex(w, h, format, format === gl.R16F ? gl.RED : format === gl.RG16F ? gl.RG : gl.RGBA, HF, null, op);
         o.tx.push(t);
         const f = fbo(t);
         o.fb.push(f);
@@ -218,9 +283,10 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       o.pId = T(pw, ph);
       o.pMj = T(pw, ph);
     };
-    o.gi = T(Math.max(2, w >> 1), Math.max(2, h >> 1));
+    if (optimized) o.skylight = T(192, 384);
+    o.gi = T(Math.max(2, Math.floor(w / budget.lighting)), Math.max(2, Math.floor(h / budget.lighting)));
     // vol.fs writes only one scattering term, sampled as .r in comp.fs.
-    o.vol = T(Math.max(2, w >> 1), Math.max(2, h >> 1), undefined, gl.R16F);
+    o.vol = T(o.gi.w, o.gi.h, undefined, optimized ? gl.RG16F : gl.R16F);
     {
       // GI gather pyramids (pyr.fs): far taps read coarse levels, so the gather stays in cache at any width
       o.pyrK = clamp(Math.round(window.__pyrK ?? 3), 0, 6);
@@ -257,23 +323,25 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     o.ms = gl.createFramebuffer();
     o.fb.push(o.ms);
     gl.bindFramebuffer(gl.FRAMEBUFFER, o.ms);
-    R(sceneColor, gl.COLOR_ATTACHMENT0, SAMP, w, h);
+    if (o.single) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T2, o.col.t, 0);
+    else R(sceneColor, gl.COLOR_ATTACHMENT0, SAMP, w, h);
     if (o.compact) o.rb.push(gl._coverageTarget(o.ms, w, h, SAMP));
     R(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT, SAMP, w, h);
-    const rw = Math.max(16, w >> 1),
-      rh = Math.max(16, h >> 1);
+    const rw = Math.max(32, Math.floor(w / budget.reflection)),
+      rh = Math.max(32, Math.floor(h / budget.reflection));
     o.rf = T(rw, rh, { mip: 6 }, packed & 1 ? gl.R11F_G11F_B10F : gl.RGBA16F);
     gl.bindFramebuffer(gl.FRAMEBUFFER, o.rf.f);
     R(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT, 0, rw, rh);
     o.dn = [];
     o.up = [];
-    let a = w,
-      b = h;
-    for (let i = 0; i < 6; i++) {
+    o.bloomStart = optimized ? 1 : 0;
+    let a = w >> o.bloomStart,
+      b = h >> o.bloomStart;
+    for (let i = 0; i < 6 - o.bloomStart; i++) {
       a = Math.max(2, a >> 1);
       b = Math.max(2, b >> 1);
       o.dn.push(T(a, b));
-      if (i < 5) o.up.push(T(a, b));
+      if (i < 5 - o.bloomStart) o.up.push(T(a, b));
     }
     tg = o;
     RW = w;
@@ -416,6 +484,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.uniformMatrix4fv(u('uVP'), false, VP);
     if (u('uS0')) gl.uniformMatrix4fv(u('uS0'), false, S0);
     if (u('uS1')) gl.uniformMatrix4fv(u('uS1'), false, S1);
+    const temporal = SAMP === 1 && clip < -90 && !id.endsWith('B');
+    gl.uniform2f(u('uQuality'), optimized ? 1 : 0, temporal ? (fr * 5 & 15) / 16 : -1);
     v3('uCam', eye);
     v3('uL', E.L);
     v3('uLE', E.LE);
@@ -441,7 +511,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     f('uFrost', W.frost || 0);
     f('uYr', Math.floor(S.T + 0.2)); // the flower year turns in December, when nothing is in bloom, so no pattern jumps
     f('uShK', E.shK);
-    f('uShPx', 1 / SZ);
+    f('uShPx', 1 / (optimized ? 8192 : SZ));
     // Visit all 16 camera jitter phases independently in radius and
     // azimuth. A negative angle keeps the original static filter on
     // particles, paper cutouts and frames without temporal reconstruction.
@@ -496,6 +566,9 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
   let windFrame = 0;
   function drawTrees(list, VP, eye, clip, sh, lq, bk, inner) {
     const s = E.season;
+    const reduced = optimized && !bk;
+    const mirror = clip > -90;
+    const edge = reduced && list === far && !sh && !mirror;
     const vs = [];
     for (const t of list) {
       const g = t.gc;
@@ -503,6 +576,11 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       const q = SP[t.k],
         h = q.H * g * t.sc,
         r = h * 0.62 + 0.4;
+      // The outer wood has a baked, season-aware version at the same root.
+      // Dither in the impostor as the branches and shoots taper away.
+      const range = Math.hypot(t.x - eye[0], t.z - eye[2]);
+      t.fade = edge ? ss(budget.edge, budget.edge + 8, range) : 0;
+      if (t.fade === 1) continue;
       const hidden = !vis(VP, t.x, t.y + h * 0.5, t.z, r) ||
         (OCC.hid && !sh && !bk && clip < -90 && OCC.hid.has(t));
       const autumn = !q.ever && !bk && !t.dead && s > 0.55 && s < 0.99 && (W.depth || 0) < 0.06;
@@ -516,11 +594,17 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
           rr = r * Math.hypot(inner[0], inner[4], inner[8]);
         if (Math.max(Math.abs(ax), Math.abs(ay)) + rr < 0.76) continue;
       }
-      const d = Math.max(0.5, Math.hypot(t.x - eye[0], t.z - eye[2]) - h * 0.3) * (t.bush ? 1.5 : 1);
-      const jr = autumn && d < 40;
+      const depth = reduced ? Math.hypot(range, Math.max(0, eye[1] - t.y - h)) : range;
+      const d = Math.max(0.5, depth - h * 0.3) * (t.bush ? 1.5 : 1);
+      // A landing leaf is also represented in the ground and water fields.
+      // Keep individual flights nearby and cross-fade into those fields
+      // with distance and as snow covers the litter late in the year.
+      const jr = !autumn ? 0 : !reduced ? +(d < 40) :
+        (1 - (mirror || sh ? ss(3, 8, d) : ss(4, 14, d))) *
+        (1 - ss(0.84, 0.97, s)) * (1 - ss(0.02, 0.06, W.depth || 0));
       if (hidden && !jr) continue;
       const ls = leafState(t.k, t, s);
-      const drift = jr && ls.amt < 1;
+      const drift = ls.amt < 1 ? jr : 0;
       if (hidden) {
         // A gust can carry a group into view from an off-screen or occluded
         // crown. Bound the travel in leaf.vs including the lateral flutter.
@@ -540,7 +624,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         wind.frame = windFrame;
       }
       if (sh && castsShadow && t.mesh && t.pop == null && !drift && !castsShadow(t, wind.pose)) continue;
-      vs.push([t, g, q, d, h, ls, jr, hidden]);
+      vs.push([t, g, q, d, h, ls, reduced ? drift : jr, hidden]);
     }
     // nearest first, so crowns behind crowns are rejected by the depth test before they are shaded
     if (!sh && !bk) vs.sort((a, b) => a[3] - b[3]);
@@ -614,7 +698,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       const fl = FULL && !bk && !sh && lq < 2;
       let L = fl ? 0 : z < 7 ? 0 : z < 15 ? 1 : z < 34 ? 2 : 3;
       gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
-      gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, 0);
+      gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, t.fade);
       gl.uniform4fv(u('uBend'), windCache.get(t).pose);
       if (!sh) {
         gl.uniform1f(u('uBk'), q.bark);
@@ -629,8 +713,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       const bin = DB('noAgeCull') ? 7 : Math.min(7, Math.floor(g * 8));
       const r = m.ranges[bin];
       if (fl && m.strips && !AL.mode && STc.obj < 0.5 && t.pop == null && !DB('noBranchStrips')) {
-        const range = projectedRange(t, h, d) / (t.bush ? 1.5 : 1);
-        const cap = 2 * C.fy * range / (RH * t.sc) * (window.__branchPx || 1.8);
+        const range = (reduced ? d : projectedRange(t, h, d)) / (t.bush ? 1.5 : 1);
+        const cap = 2 * C.fy * range / (RH * t.sc) * (window.__branchPx || (reduced ? 4 : 1.8));
         if (cap >= 0.016) {
           L = cap >= 0.036 ? 2 : 1;
           const qd = m.strips.ranges[bin], offset = L === 1 ? qd.lod[1] : 0;
@@ -638,6 +722,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
             strips.push([t, g, q, m.strips, qd.lod[0] - offset, qd.offset + offset * m.strips.bytes]);
         }
       }
+      if (reduced && (sh || mirror)) L = Math.max(L, d < 10 && !inner ? 2 : 3);
+      if (reduced && d > 22) L = Math.max(L, 2);
       gl.drawElements(gl.TRIANGLES, r.lod[L], m.indexType, r.offset);
       RD('Trunk', 0);
       drawn += r.lod[L] / 3;
@@ -647,7 +733,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.uniform1f(us('uBarkPx'), barkScale);
       for (const [t, g, q, m, n, offset] of strips) {
         gl.uniform4f(us('uTr'), t.x, t.y, t.z, t.rot);
-        gl.uniform4f(us('uTg'), g, t.sc, t.ph, 0);
+        gl.uniform4f(us('uTg'), g, t.sc, t.ph, t.fade);
         gl.uniform4fv(us('uBend'), windCache.get(t).pose);
         gl.uniform4f(us('uShl'), -1, 0, 0, barkV(q));
         gl.uniform1f(us('uBk'), q.bark);
@@ -665,11 +751,12 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     // depth prepass (main view): the leaf shader discards and sets alpha-to-coverage, so with depth writes on the GPU
     // must shade every layer of a crown before it can depth-test. A cheap pass first lays down the same coverage and
     // depth; the colour pass then runs with depth writes off, early depth rejection works, and each sample is shaded once
-    const PRE = !sh && !bk && clip <= -90 && !DB('noPre');
+    const PRE = !sh && !bk && clip <= -90 && !DB('noPre') &&
+      (!reduced || s < 0.6);
     // Draw mode 0 covers broad leaves, 1 individual needles, 2 all foliage, 3 distant pine sprays.
     // Both conifer modes share the needle material. As the real needle diameter
     // falls below half a pixel, trade individual spirals for fitted shoot silhouettes.
-    const sprayDistance = window.__sprayDistance || clamp(13 * RH / 2160, 10, 24);
+    const sprayDistance = window.__sprayDistance || (reduced ? budget.spray : clamp(13 * RH / 2160, 10, 24));
     // Mode 4 draws the distant leaf as opaque geometry. Through the transition
     // band the ordinary prepass and colour shaders draw both shapes in one pass.
     const outlinePx = window.__leafPx || 13;
@@ -686,19 +773,22 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       const a = lb(m.tbs, g - q.life),
         b = lb(m.tbs, g);
       if (b <= a) continue;
-      // broadleaf clusters thin once a leaf is under ~3 px; survivors grow by sqrt(kc) (uKS) so the crown keeps its coverage
-      const kc = fl && q.ty !== 4 ? clamp(Math.pow((3 * 0.86 * d) / (RH * q.L), 2), 1, 16) : 1;
+      // As projected leaves shrink, increase the size of survivors by sqrt(kc) to keep the crown covered.
+      const pixels = reduced ? budget.leafPixels : 3;
+      const kc = fl && q.ty !== 4 ? clamp(Math.pow((pixels * 0.86 * d) / (RH * q.L), 2), 1, 16) :
+        fl && reduced && q.ty === 4 && d > sprayDistance * 1.65 ? clamp((d / 11) ** 1.4, 1, 4) : 1;
       let k = fl ? p2(kc) : sh ? (lq > 2 ? 2 : 1) : p2(clamp((d * lq) / (q.ty === 4 ? 30 : 21) / Math.sqrt(ql), 1, 8));
-      // full detail: beyond 10 m a leaf is a few pixels wide and its curl is invisible, so it is drawn flat (same count, size, colour)
-      const li = sh ? 2 : fl ? (d > 10 ? 1 : 0) : d * lq > 19 ? 2 : d * lq < 7 ? 0 : 1,
+      // Flatten the curl of distant leaves while keeping their colour and silhouette.
+      const li = sh || (reduced && mirror) ? 2 : fl ? (d > (reduced ? 3 : 10) ? 1 : 0) : d * lq > 19 ? 2 : d * lq < 7 ? 0 : 1,
         nd = q.ty === 4 && !sh && !bk && li < 2,
         bundle = nd && fl && NS && !AL.mode && STc.obj < 0.5 && !DB('noNeedleSprays') ?
-          ss(sprayDistance, 1.65 * sprayDistance, projectedRange(t, h, d)) : 0,
-        outline = outlines && !nd && li === 1 && !jr ?
-          ss(10, 14, d) * (1 - ss(0.7 * outlinePx, outlinePx,
+          ss(sprayDistance, 1.65 * sprayDistance, reduced ? d : projectedRange(t, h, d)) : 0,
+        outline = outlines && !nd && li === 1 && (!jr || reduced) ?
+          reduced ? ss(7, 12, d) : ss(10, 14, d) * (1 - ss(0.7 * outlinePx, outlinePx,
             (RH * q.L) / (0.86 * Math.max(projectedRange(t, h, d), 0.1)))) : 0,
-        kn = fl ? clamp(d / 8, 1, 8) : 1; // needle thinning: survivors widen by kn so a shoot covers the same area
+        kn = fl ? clamp(d / (reduced ? 2 : 8), 1, 8) : 1; // needle thinning: survivors widen by kn so a shoot covers the same area
       if (li === 2 && !sh && !fl) k = Math.max(1, k >> 1);
+      if (reduced && (sh || mirror)) k = inner || d > 25 ? 4 : d > 9 ? 2 : 1;
       const a0 = Math.ceil(a / k) * k;
       if (a0 >= b) continue;
       // With kc = 1 the rank-based fade is identically 1, so the shader never needs the
@@ -710,13 +800,13 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         // WebGL caps a vertex stride at 255 bytes (28*k*M); thinned WebGL draws fall back to one cluster per instance
         MCn = gl.isGPU || SHOOT_BYTES * k * MC1 <= 255 ? MC1 : 1;
       if (!n) continue;
-      const template = nd ? 4 + (kn < 2 ? (d < 8 ? 0 : 1) : kn < 4 ? 2 : kn < 8 ? 3 : 4) : li;
+      const template = nd ? 4 + (kn < 2 ? (d < (reduced ? 1 : 8) ? 0 : 1) : kn < 4 ? 2 : kn < 8 ? 3 : 4) : li;
       const draw = { t, g, q, m, ls, jr, b, kc, k, li, nd, kn, a0, clipped, n, MCn, template, transition: nd ? bundle : outline };
       if (!NS) draws[2].push(draw);
       else if (nd) {
         if (bundle < 1) draws[1].push(draw);
         if (bundle > 0) draws[3].push(draw);
-      } else draws[outline === 1 ? 4 : 0].push(draw);
+      } else draws[outline === 1 && !jr ? 4 : 0].push(draw);
     }
     const leaves = (id, only = 2) => {
       // Legacy twig draws reuse the leaf program, even for a bare crown.
@@ -744,12 +834,12 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         gl.uniform4f(u('uSp'), nL, q.twig / lk, pS, q.ty);
         gl.uniform2f(u('uBl'), ls.bl, ((q.ever ? 1 : lerp(0.07, 1, ss(0.1, 0.75, g))) * 1.15) / (pS > 1 ? pS * pS * 10 : 1)); // y: keep at full leaf
         if (u('uFal')) {
-          gl.uniform4f(u('uFal'), ls.dropStart ?? 1, jr ? 1 : 0, 1 - ss(0.93, 0.99, s), S.yr);
+          gl.uniform4f(u('uFal'), ls.dropStart ?? 1, jr, 1 - ss(0.93, 0.99, s), S.yr);
         }
         gl.uniform1f(u('uLife'), q.life);
         gl.uniform1f(u('uH'), q.H);
         gl.uniform1f(u('uDrp'), q.drp);
-        gl.uniform1f(u('uKS'), (lk * Math.sqrt(fl ? kc : k) * clamp(0.36 + g * 1.2, 0.5, 1) * lerp(0.75, 1, ss(0.15, 0.5, g))) / t.sc);
+        gl.uniform1f(u('uKS'), (lk * Math.sqrt((fl ? kc : k) * (1 - t.fade)) * clamp(0.36 + g * 1.2, 0.5, 1) * lerp(0.75, 1, ss(0.15, 0.5, g))) / t.sc);
         if (!sh) {
           gl.uniform3fv(u('uCg'), ls.c);
           gl.uniform3fv(u('uCa'), q.a1);
@@ -846,11 +936,12 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       // full detail keeps every twig, except inside a crown in full leaf beyond 30 m, where the leaves hide them anyway
       if (sh ? bare < 0.5 : FULL && !bk && lq < 2 ? bare < 0.2 && d > 30 : d * lq > lerp(13, 46, bare)) continue;
       // young trees carry few twigs: the brush of fine twigs only builds up as the crown matures
-      const k = Math.max(g < 0.3 ? 8 : g < 0.5 ? 4 : g < 0.7 ? 2 : 1, (FULL && !bk && lq < 2) || sh ? 1 : p2(clamp((d * lq) / lerp(7, 12, bare) / Math.sqrt(ql), 1, 8)));
+      const stride = reduced ? (sh ? 4 : mirror ? 8 : p2(clamp(d / 8, 1, 8))) : 1;
+      const k = Math.max(stride, g < 0.3 ? 8 : g < 0.5 ? 4 : g < 0.7 ? 2 : 1, (FULL && !bk && lq < 2) || sh ? 1 : p2(clamp((d * lq) / lerp(7, 12, bare) / Math.sqrt(ql), 1, 8)));
       // Fade out the curvature before replacing each strip by a shorter template.
       const distance = !curved || sh || clip > -90 ? d : projectedRange(t, h, d);
       const z = distance * 0.42 / q.twig;
-      const detail = !curved ? 1 : sh ? (lq > 2 ? 0 : 1) : 2 - ss(4, 10, z) - ss(13, 24, z);
+      const detail = !curved ? 1 : reduced && (sh || mirror) ? 0 : sh ? (lq > 2 ? 0 : 1) : 2 - ss(4, 10, z) - ss(13, 24, z);
       const level = detail <= 0 ? 4 : detail <= 1 ? 3 : 5, L = q.m[level];
       gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
       gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, detail);
@@ -859,7 +950,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.uniform1f(u('uLife'), q.life);
       gl.uniform1f(u('uH'), q.H);
       gl.uniform1f(u('uDrp'), q.drp);
-      gl.uniform1f(u('uKS'), clamp(0.5 + g * 1.1, 0.5, 1) / t.sc); // thinned twigs stay their real length: no long loose sticks on young trees
+      gl.uniform1f(u('uKS'), clamp(0.5 + g * 1.1, 0.5, 1) * (1 - t.fade) / t.sc); // thinned twigs stay their real length: no long loose sticks on young trees
       if (u('uCb')) gl.uniform3fv(u('uCb'), q.bc);
       // the twig stream for stride k holds only every k-th cluster that can carry a twig spray
       const tw = m.tw[k],
@@ -957,9 +1048,10 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     for (const [d, i, j, density] of list) {
       // instances needed by the chunk's nearest blade; each blade then thins itself by its own distance (grass.vs)
       const dd = Math.max(d - 3.8, 0),
-        mul = ql * den * density * (STc.obj > 0.5 && !DB('noStyle') ? 0.035 : 1), // cut paper: fewer, wider blades
+        amount = optimized ? lerp(1, budget.grass, ss(2, 14, dd)) : 1,
+        mul = ql * den * density * amount * (STc.obj > 0.5 && !DB('noStyle') ? 0.035 : 1), // cut paper: fewer, wider blades
         n0 = clamp(3800 * Math.pow(7 / Math.max(dd, 7), 1.05), 380, 3800) * mul,
-        m = dd < 16 ? gA : dd < 34 ? gB : gC,
+        m = dd < (optimized ? 5 : 16) ? gA : dd < (optimized ? 21 : 34) ? gB : gC,
         // a chunk under 10 cm of snow everywhere: only the stiff stems stand, the first ~12% of the ids (grass.vs)
         n = fld.chunkMin(i, j) > 0.11 ? n0 * 0.12 : n0;
       if (m !== cur) {
@@ -967,7 +1059,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         cur = m;
       }
       gl.uniform2i(u('uCh'), i, j);
-      gl.uniform4f(u('uN'), n, 0, mul, 3800);
+      gl.uniform4f(u('uN'), n, 1 / amount, mul, 3800);
       if (DB('skGrass')) continue;
       RD('Grass', 1);
       iv('Grass', m.nv * Math.ceil(n));
@@ -1031,15 +1123,15 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.bindVertexArray(gP.v);
     for (const { x, y, z, i, j, plantOffset:o, cards, ferns } of chunks) {
         if (!vis(C.VP, x, y + 0.4, z, 3.2)) continue;
-        const d = FULL ? 0 : Math.hypot(x - C.p[0], z - C.p[2]);
+        const d = FULL && !optimized ? 0 : Math.hypot(x - C.p[0], z - C.p[2]);
         if (OCC.hid && OCC.hid.has('p' + i + ',' + j)) continue;
         const n = Math.round((FULL ? 64 : clamp(64 * (1.15 - d / 64), 12, 64)) * ql);
         gl.uniform2i(u('uCh'), i, j);
         // near chunks: ferns as real geometry, the other plants as cards; far chunks: everything as cards
-        const nr = FULL || d < 24;
+        const nr = optimized ? d < budget.fern : FULL || d < 24;
         if (DB('skPlant')) continue;
         RD('Plant', 1);
-        if (LST && nr) {
+        if (LST && (nr || optimized)) {
           // listed slots only: the slot ids ascend, so the first ones under n are this chunk's draw
           const cnt = (b, m) => {
               if (n >= PN) return m;
@@ -1060,15 +1152,15 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
             drawn += (gP.n / 3) * nc;
           }
           if (nf) {
-            gl.bindVertexArray(gF.v);
+            gl.bindVertexArray(nr ? gF.v : gP.v);
             gl.bindBuffer(gl.ARRAY_BUFFER, plBuf);
             gl.vertexAttribPointer(1, 1, FLT, false, 4, o * 4);
-            gl.uniform4f(u('uN'), n, 1, 1, 0);
+            gl.uniform4f(u('uN'), n, 1, nr ? 1 : 3, 0);
             const depth=(x-C.p[0])*C.w[0]+(y-C.p[1])*C.w[1]+(z-C.p[2])*C.w[2]-3.4;
             const span=.92*.19*(.35+.65*up)*RH/(2*C.fy*Math.max(depth,.1));
-            const fern=DB('fullFern')?gF:fernLevel(gF.levels,span);
+            const fern=!nr ? gP : DB('fullFern')?gF:fernLevel(gF.levels,span);
             iv('Fern', fern.nv * nf);
-            gl.drawElementsInstanced(gl.TRIANGLES, fern.n, gl.UNSIGNED_SHORT, fern.offset, nf);
+            gl.drawElementsInstanced(gl.TRIANGLES, fern.n, gl.UNSIGNED_SHORT, fern.offset || 0, nf);
             drawn += (fern.n / 3) * nf;
           }
           gl.uniform1f(u('uLst'), 0);
@@ -1091,7 +1183,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       }
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     const g = ss(0.49, 0.57, s) * (1 - ss(0.71, 0.76, s)) * (1 - W.cover);
-    if (g > 0.02) {
+    if (g > 0.02 && (!optimized || AL.mode ||
+        site.some(([x,z,r]) => r > 0 && vis(C.VP, x, ter(x, z) + 0.25, z, r * 1.3 + 1)))) {
       const q = com('shroom', C.VP, C.p, -99),
         v = q.u;
       gl.uniform4fv(v('uSt'), site.flat());
@@ -1211,9 +1304,11 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.uniform2fv(u('uPs'), pad(z, 14));
     gl.uniform2fv(u('uSz'), pad([...impZ], 14));
     gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    gl.uniform1f(u('uEdge'), 0);
     gl.bindVertexArray(impV);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nImp);
-    if (edge) {
+    if (edge || optimized) {
+      if (!edge) gl.uniform1f(u('uEdge'), budget.edge);
       gl.bindVertexArray(impVE);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nImpE);
     }
@@ -1248,8 +1343,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         if (cull && (Math.abs(dx * u[0] + dy * u[1] + dz * u[2]) > fx * z + sx * size ||
                      Math.abs(dx * v[0] + dy * v[1] + dz * v[2]) > fy * z + sy * size)) continue;
         const px = (size * k) / Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz), 0.1);
-        if (px < 1.5) continue;
-        const a = Math.floor((PEB[i + 7] * 37.7) % 1 * 4), l = px > 14 ? 0 : 1;
+        if (px < (optimized ? 4 : 1.5)) continue;
+        const a = Math.floor((PEB[i + 7] * 37.7) % 1 * 4), l = px > (optimized ? 28 : 14) ? 0 : 1;
         let L = pbL[a][l];
         const n = pbN[a][l];
         if ((n + 1) * 8 > L.length) {
@@ -1441,16 +1536,16 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     bt(6, tX, gl.TEXTURE_2D_ARRAY);
     bt(14, tI[0], gl.TEXTURE_2D_ARRAY);
     bt(15, tI[1], gl.TEXTURE_2D_ARRAY);
-    bt(22, tSV);
+    bt(22, activeSV.t);
     bt(24, tFl);
     bt(26, tPd);
   }
-  const quad = (p, d, fn) => {
+  const quad = (p, d, fn, partial = false) => {
     gl.useProgram(p.p);
     gl.bindFramebuffer(gl.FRAMEBUFFER, d ? d.f : null);
     // These triangles overwrite the full target. WebGPU can initialize the
     // render pass on chip instead of loading every pixel from the last frame.
-    if (gl.isGPU) gl.clear(gl.COLOR_BUFFER_BIT);
+    if (gl.isGPU && !partial) gl.clear(gl.COLOR_BUFFER_BIT);
     const w = d ? d.w : cv.width,
       h = d ? d.h : cv.height;
     gl.viewport(0, 0, w, h);
@@ -1506,12 +1601,15 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       for (const t of far) t.mesh = null;
       bakeWood();
     }
+    if (gl.isGPU) gl._earthLighting(optimized && !AL.mode && STc.ir <= 0.5 &&
+      STc.obj <= 0.5 && !DB('noSV'));
     fr++;
     windFrame++;
     drawn = 0;
     PRO = {};
     for (const k in INV) delete INV[k];
     C = camera(RW / RH);
+    const still = optimized && hist > 0 && C.VN.every((v, i) => v === PVP[i]);
     for (const t of trees) t.gc = grow(t, S.T);
     for (const t of far) t.gc = t.g;
     {
@@ -1526,7 +1624,11 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     if (!DB('noSV')) skyVol();
     gpuMark('start');
     bindAll();
-    fld.update(S.T);
+    fld.update(S.T, optimized);
+    if (tg.skylight) {
+      quad(PG.skylight, tg.skylight, (u) => gl.uniform1f(u('uSkM'), skM));
+      bt(23, tg.skylight.t);
+    }
     // shadow cascades are fixed in the world, not carried with the camera: the inner one covers the whole meadow,
     // the outer one the wood's edge, so a shadow looks the same however near or far it is seen from
     S0 = cascade(48, [0, 2, 0]);
@@ -1539,7 +1641,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.enable(gl.POLYGON_OFFSET_FILL);
     // Constant offset uses depth format units. Two D16 steps would
     // introduce an extra 8 to 11 mm of separation from the receiver.
-    gl.polygonOffset(1.6, tx.compactDepth ? 0 : 2);
+    gl.polygonOffset(optimized ? 1.6 * SZ / 8192 : 1.6, compactDepth ? 0 : 2);
     const le = add(C.p, E.L, 1);
     castsShadow = !AL.mode && STc.obj <= 0.5 && !DB('noCasterCull') &&
       treeShadowTest(C.VP, E.L, W.wind, WY, RW, RH, SZ);
@@ -1564,7 +1666,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     const useBounds = lum(E.LE) > 0.004 && !DB('noSh') && !DB('noSB') &&
-      (DB('bounds') || RW * RH > SZ * SZ * 0.11);
+      (DB('bounds') || (!optimized && RW * RH > SZ * SZ * 0.11));
     if (useBounds) shadowBounds();
     bt(18, useBounds && !DB('noShM') ? shm[1].t : shmOff);
     const pond =
@@ -1578,7 +1680,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       });
     const reflect = pond && !DB('noRf');
     const water = pond && !DB('noWater');
-    const demand = gl.isGPU && water && reflect && (window.__waterDemand ?? tg.wide);
+    const demand = gl.isGPU && !optimized && water && reflect && (window.__waterDemand ?? tg.wide);
     function mirror() {
       const R = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 2 * WY, 0, 1]),
         VP = mm(C.VP, R),
@@ -1596,15 +1698,23 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       bt(7, tg.rf.t);
       gl.generateMipmap(T2);
     }
-    if (reflect && !demand) mirror();
+    // With a stationary camera reuse the mirror for at most one frame.
+    // Ripples, wakes and surface lighting update on every frame.
+    const reuse = still && quality === 'performance' &&
+      tg.lastMirror === fr - 1 && Math.abs(S.T - tg.refTime) <= 0.01 && W.fl < 0.01;
+    if (reflect && !demand && !reuse) {
+      mirror();
+      tg.lastMirror = W.fl < 0.01 ? fr : null;
+      tg.refTime = S.T;
+    }
     mark(demand ? 'bounds' : 'reflect');
     // WebGPU can write resolved colour at the end of each scene pass. The
     // opaque pass resolves into cmp if the water needs to sample it. That keeps
     // the water's own resolve destination separate until refraction is done.
     // Per-category profiling splits the opaque pass, so keep explicit blits there.
     // Compact color needs an explicitly rounded average. Combine it with depth extraction.
-    const inline = gl.isGPU && !tg.compact && !window.__gpuprof && !DB('noInlineResolve') && !DB('noBlit');
-    const blit = inline ? gl.DEPTH_BUFFER_BIT : gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT;
+    const inline = gl.isGPU && !tg.single && !tg.compact && !window.__gpuprof && !DB('noInlineResolve') && !DB('noBlit');
+    const blit = inline || tg.single ? gl.DEPTH_BUFFER_BIT : gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT;
     if (gl.isGPU) gl._resolveTo(tg.ms, inline ? (water ? tg.cmp.f : tg.col.f) : null, inline && !water);
     gl.bindFramebuffer(gl.FRAMEBUFFER, tg.ms);
     gl.viewport(0, 0, RW, RH);
@@ -1657,6 +1767,10 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, tg.ms);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tg.col.f);
       gl.blitFramebuffer(0, 0, RW, RH, 0, 0, RW, RH, blit, gl.NEAREST);
+      if (tg.single) {
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tg.cmp.f);
+        gl.blitFramebuffer(0, 0, RW, RH, 0, 0, RW, RH, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      }
       // Use all opaque depth samples to skip reflections hidden behind a
       // bank or foreground object. Keep the earlier order for WebGL.
       if (demand) {
@@ -1667,7 +1781,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       if (inline) gl._resolveTo(tg.ms, tg.col.f, true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, tg.ms);
       gl.viewport(0, 0, RW, RH);
-      drawWater(inline ? tg.cmp.t : tg.col.t);
+      drawWater(inline || tg.single ? tg.cmp.t : tg.col.t);
     }
     mark('sky+water');
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, tg.ms);
@@ -1691,6 +1805,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       ])
         if (u(n)) gl.uniform3fv(u(n), v);
       if (u('uFr')) gl.uniform1f(u('uFr'), fr);
+      if (u('uLightScale')) gl.uniform1f(u('uLightScale'), budget.lighting);
     };
     // incident metering (P8): the light falling on what is looked at (the sky the subject sees, from the volume),
     // not reflected light, so snow, a dark trunk or the sky in frame do not swing it. Points 1.5 m up along the line
@@ -1771,9 +1886,10 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     if (!DB('noTaa')) quad(PG.taa, tg.h[nh], (u) => {
       pu(u);
       gl.uniform1f(u('uExp'), E0);
-      bt(10, tg.dn[3].t);
+      bt(10, tg.dn[3 - tg.bloomStart].t);
       gl.uniform1f(u('uLT'), DB('noBloom') ? 0 : (window.__lt ?? 0.35));
       gl.uniformMatrix4fv(u('uPV'), false, PVP || C.VN);
+      gl.uniform1f(u('uStill'), still ? 1 : 0);
       gl.uniform1f(u('uMixK'), hist ? Math.max(1 / (hist + 1), TEST && !window.__live && !window.__bench ? 0.04 : 0.12) : 1);
     });
     mark('comp+taa');
@@ -1818,8 +1934,8 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       });
       src = d;
     });
-    let hb = tg.dn[5];
-    for (let i = 4; i >= 0 && !DB('noBloom'); i--) {
+    let hb = tg.dn.at(-1);
+    for (let i = tg.up.length - 1; i >= 0 && !DB('noBloom'); i--) {
       bt(8, hb.t);
       bt(9, tg.dn[i].t);
       quad(PG.up, tg.up[i], () => {});
@@ -1851,11 +1967,12 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
     }
     if (!DB('noFinal') && !hold) quad(PG.final, sOn ? tg.sty : null, (u) => {
       gl.uniform1f(u('uExp'), E0);
-      bt(10, tg.dn[3].t);
+      bt(10, tg.dn[3 - tg.bloomStart].t);
       gl.uniform1f(u('uLT'), DB('noBloom') ? 0 : (window.__lt ?? 0.35));
       gl.uniform1f(u('uFr'), TEST ? 1 : fr);
       gl.uniform1f(u('uPap'), STc.obj > 0.5 && !DB('noStyle') ? 1 : 0); // paper pieces: display colours already
       gl.uniform4fv(u('uAlA'), alienParams()[0]); // alien world: global hue turn
+      gl.uniform1f(u('uBloom'), optimized ? 0.0575 : 0.05);
       gl.uniform1f(u('uSh2'), 1.8 + 2 * (1 - rs)); // light sharpening to offset TAA softness
       gl.uniform1f(u('uZone'), DB('zone') ? 1 : 0); // calibration: Adams zone false colour (docs/design C)
       // AgX over 10.5 stops instead of its stock 16.5: the stock range left the darkest 1% of a sunny frame at 0.21 and read as haze
@@ -2021,6 +2138,10 @@ precision highp float;out vec4 o;void main(){o=vec4(1);}`));
   };
   return {
     size,
+    setQuality,
+    get quality() {
+      return quality;
+    },
     adapt,
     skyStep,
     render,

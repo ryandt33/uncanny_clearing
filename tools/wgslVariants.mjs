@@ -1,6 +1,19 @@
 // Build the format-specific entry points once, before the browser loads.
 import { roundRGB } from '../src/gpu/packed.js';
 
+// Leave a single shader module per material. Specializing the common,
+// terrestrial lighting path at pipeline creation lets the driver strip
+// the alternate pigments, palettes and deformations for this draw.
+export function earthLighting(source) {
+  const off = {
+    uAlA: 'vec4f(0.)', uXe: 'vec4f(0.)', uIr: '0.f', uPap: '0.f',
+    uSVon: '1.f', uQuality: 'vec2f(1.,global.uQuality.y)',
+  };
+  const code = source.replace(/\bglobal\.(uAlA|uXe|uIr|uPap|uSVon|uQuality)\b/g,
+    (read, name) => 'select(' + read + ', ' + off[name] + ', terrestrial)');
+  return code === source ? source : code.replace('struct ', 'override terrestrial: bool = false;\nstruct ');
+}
+
 export function packedOutputs(source, compact, coverage) {
   if (!compact && !coverage) return source;
   const entry = source.slice(source.lastIndexOf('@fragment'));

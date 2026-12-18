@@ -14,9 +14,21 @@ npm run format
 
 `Living oak meadow.html` is the original single-file version, kept as the reference.
 
+## Graphics quality
+
+Open **More → Quality** to switch presets. Desktop rendering keeps the main scene, depth, temporal history and output at the display's pixel resolution, up to 2× device pixel ratio. The selection is saved in this browser.
+
+- **Performance** is the default on Apple WebGPU. It targets 30 fps on this M1 Pro. It uses temporal antialiasing, reduces distant vegetation detail and budgets fewer pixels for shadows, reflections and indirect lighting. A stationary camera can reuse the reflection for one frame.
+- **Balanced** keeps more foliage detail and higher resolution lighting and reflections.
+- **Ultra** keeps the original four-sample rendering on WebGPU and is the default elsewhere. WebGL2 retains its supported multisampling on all presets.
+
+For a single launch, append `?quality=performance`, `?quality=balanced` or `?quality=ultra`. Fast years can still cost more during leaf fall and snowfall. On Performance and Balanced, the 15 s and 4 s settings combine snow and leaf updates over the elapsed calendar interval. The clock keeps its selected speed.
+
 ## Test on an M1 MacBook
 
 Use native Apple silicon Node 24 and Google Chrome. Run `npm ci` once from the project folder, then `npm run bench:m1`. The command starts and closes its own local server. It measures six moving views at a fixed 1920 × 1080, prints the results and saves an HTML report and raw samples under `.bench/m1/`. Keep the Mac plugged in and close the interactive meadow while measuring.
+
+To check the native 3024 × 1964 target, run `npm run bench:m1 -- --quality performance --sizes 3024x1964 --fps 30`. The [benchmark guide](tools/bench/README.md) also covers complete fast years.
 
 For an interactive walk use `npm run dev`. The default renderer tries WebGPU first. Append `?gl` to the URL to check WebGL2. The interactive window follows the display and can have a different pixel count from the benchmark.
 

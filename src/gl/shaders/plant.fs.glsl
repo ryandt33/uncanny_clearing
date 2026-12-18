@@ -17,7 +17,7 @@ void main(){float t=vC.x,w=abs(vC.y),e,fw;vec3 alb;
   else{float lob=abs(fract(t*8.5+.25)-.5)*2.;e=(1.-.45*lob*lob*smoothstep(.04,.18,t)*(1.-smoothstep(.78,.98,t))-w)*.9;
    float rib=smoothstep(.16,0.,w);alb*=(1.+.45*rib)*(.88+.24*t)*(1.-.28*smoothstep(.5,1.,w))*(.9+.2*smoothstep(.3,0.,lob));}
   alb=mix(alb,vec3(.25,.125,.035)*(.7+.6*vC.z),vK.y);}
- fw=max(fwidth(e),.01);float al=clamp(.5+e/fw,0.,1.);if(fw>.5)al=max(al,.6*step(w,.75));if(al<.1)discard;
+ fw=max(fwidth(e),.01);float al=clamp(.5+e/fw,0.,1.);if(fw>.5)al=max(al,.6*step(w,.75));if(al<coverageLimit(gl_FragCoord.xy,.1))discard;
  vec3 n=normalize(vN),v=normalize(uCam-vP);float sn=max(uSnow*.7,uFrost*.6)*smoothstep(.4,.9,n.y+vC.z*.2);alb=mix(alb,SNW,sn);
  float sh=shadow(vP,vec3(0,1,0),gl_FragCoord.xy)*cloudSh(vP.xz);float d=dot(n,uL);float bk=pow(max(dot(-v,uL),0.),4.);float ro=mix(.5,.25,uWet*(1.-sn));
  // fronds: light through the blade only when the sun is behind it; dead dry fronds (vK.y) pass little (no glow floor, no yellow boost: docs/design/materials/ferns-plants), and the cuticle's sheen

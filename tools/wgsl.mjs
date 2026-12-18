@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { packedOutputs, reflectionProbe } from './wgslVariants.mjs';
+import { earthLighting, packedOutputs, reflectionProbe } from './wgslVariants.mjs';
 import { PROGRAMS, MAT, PAPER } from '../src/gl/programList.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -196,8 +196,9 @@ try {
   for (const [id, vs, fs, def, sc] of [...PROGRAMS, ['final@cv', 0, 'final.fs', '', 0], ['sty@cv', 0, 'sty.fs', '', 2]]) {
     try {
       const b = build(id, vs, fs, def, sc, id.endsWith('@cv'));
-      const vw = naga(b.v.src, 'vert', dir, id),
-        fw = naga(b.f.src, 'frag', dir, id);
+      const variant = sc === 1 && !def.includes('BAKE') ? earthLighting : (code) => code;
+      const vw = variant(naga(b.v.src, 'vert', dir, id)),
+        fw = variant(naga(b.f.src, 'frag', dir, id));
       if (/@size|@align/.test(vw + fw)) throw Error(id + ': naga padded the uniform struct; layout would not match');
       // textures the compacted stages still use, by binding
       const used = (w) => new Set([...w.matchAll(/@binding\((\d+)\)\s*var\s+(\w+)_t\s*:/g)].map((m) => m[2]));

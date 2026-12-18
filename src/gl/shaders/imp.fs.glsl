@@ -1,4 +1,4 @@
-in vec3 vP;in vec2 vU;flat in vec4 vI;flat in vec3 vR,vF;in float vH;uniform sampler2DArray uIa,uIb;uniform vec3 uPg[7],uPa[7],uPb[7];uniform vec2 uPs[7];layout(location=0)out vec4 o;
+flat in float vEdge;in vec3 vP;in vec2 vU;flat in vec4 vI;flat in vec3 vR,vF;in float vH;uniform sampler2DArray uIa,uIb;uniform vec3 uPg[7],uPa[7],uPb[7];uniform vec2 uPs[7];layout(location=0)out vec4 o;
 void main(){
 #ifdef CLIP
 if(vP.y<uClip)discard;
@@ -23,7 +23,8 @@ float j=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))));float ix=vI.
  }
  float al=bare?B.a*1.5:B.a;
  al=clamp((al*(1.+lod*.22)-.42)/max(fwidth(al),.06)+.5,0.,1.);
- if(al<.08)discard;
+ if(vEdge<1.&&fract(j*7.13+max(0.,uQuality.y))>vEdge)discard;
+ if(al<coverageLimit(gl_FragCoord.xy,.08))discard;
  vec2 norm=textureGrad(uIb,vec3(u,layer),dx,dy).rg/max(B.a,.02);
  B/=max(B.a,.02);
  vec2 nx=norm*2.-1.;vec3 n=normalize(vR*nx.x+vec3(0,nx.y,0)+vF*sqrt(max(1.-dot(nx,nx),.05)));float lf=step(.5,B.r);

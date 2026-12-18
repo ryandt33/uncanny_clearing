@@ -37,6 +37,7 @@ void main(){float g=uTg.x;float f=clamp((g-aT.w)/max(aT.x-aT.w,1e-4),0.,1.);vec3
  if(uPap>.5)r*=smoothstep(.010,.024,r*uTg.y);/* cut paper: only the bigger limbs, as a hand would cut them; the thin ones taper to nothing (in the vertex shader, so early depth stays on) */
  float cs=cos(uTr.w),sn=sin(uTr.w);
 #endif
+ r*=1.-uTg.w;
  vec3 l=alW((c+n*r)*uTg.y,uTr);vec3 spin;l+=sway(l,c.y*uTg.y,aFork,uTg.y,spin);
 #ifdef BRANCH
  n=normalize(.9*n+.46*face);

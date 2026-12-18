@@ -1,3 +1,4 @@
+import { UN } from './programList';
 import { hash, ss } from '../core/math';
 import { HS, snowH, forestD } from '../world/terrain';
 import { SP } from '../world/species';
@@ -111,7 +112,7 @@ export function createField(gl, { h, PG, quad }) {
           ob[k] = Math.max(ob[k], H * (1 - ss(r * 0.7, r + 0.3, d)));
         }
     }
-    bt(32, tOb);
+    bt(UN.uOb, tOb);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, OS, OS, gl.RED, FLT, ob);
     for (let k = 0; k < CS * CS; k++) {
       src[k * 2] = m[k];
@@ -131,7 +132,7 @@ export function createField(gl, { h, PG, quad }) {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
   };
-  function step(t0, t1, n) {
+  function step(t0, t1, n, fast = false) {
     const q = stepIn(t0, t1, n),
       sw = manual.snow;
     manual.snow = 0;
@@ -152,11 +153,11 @@ export function createField(gl, { h, PG, quad }) {
     [prev, cur, free] = [cur, free, prev];
     tF = t1;
     // drifting in hops of a metre (a day of full gale is four), then the snow slumps where it is too steep
-    const hops = q.drift > 0.01 ? Math.min(8, Math.ceil(q.drift * 4)) : 0;
+    const hops = q.drift > 0.01 ? Math.min(fast ? 2 : 8, Math.ceil(q.drift * 4)) : 0;
     for (let i = 0; i < Math.max(hops, 1); i++) {
       if (hops) {
         bt(29, st[cur].t);
-        bt(32, tOb);
+        bt(UN.uOb, tOb);
         quad(PG.fldq, dQ, (u) => {
           gl.uniform2f(u('uWd'), q.wd[0], q.wd[1]);
           gl.uniform1f(u('uIce'), ice(t1));
@@ -174,21 +175,32 @@ export function createField(gl, { h, PG, quad }) {
       [cur, free] = [free, cur];
     }
     // leaves on the open water float downwind and a little to the shallows, and fetch up on the bank
-    for (let i = 0, np = Math.min(8, Math.ceil(8 * q.days)); i < np; i++) {
+    // Combine the water drift over fast-forward intervals. A single
+    // conservative upwind hop cannot move more than 1/sqrt(2) cells.
+    const drift = 0.08 + 0.5 * Math.min(1, q.drift / Math.max(q.days, 1e-3));
+    // Even at the thinnest margins the ice lock in fldl.fs then holds
+    // every cell. No floating leaf can be advected to a neighbour.
+    const np = ice(t1) >= 0.44 ? 0 : fast ? 1 : Math.min(8, Math.ceil(8 * q.days));
+    for (let i = 0; i < np; i++) {
       bt(29, st[cur].t);
       quad(PG.fldl, st[free], (u) => {
         gl.uniform2f(u('uWd'), q.wd[0], q.wd[1]);
         gl.uniform1f(u('uIce'), ice(t1));
-        gl.uniform1f(u('uSp'), 0.08 + 0.5 * Math.min(1, q.drift / Math.max(q.days, 1e-3)));
+        gl.uniform1f(u('uSp'), fast ? Math.min(0.7, 8 * q.days * drift) : drift);
       });
       [cur, free] = [free, cur];
     }
   }
   // bring the ledger up to T and draw the blend into uFld (unit 28)
-  function update(T) {
+  function update(T, batch) {
     source();
     const n = nEvents(S.yr);
-    if (!(T >= tF - 1e-9) || T - tF > 40 * STEP) {
+    // The 15 s and 4 s clocks traverse several six-hour steps per frame.
+    // Integrate precipitation, melt and leaf fall over the whole interval
+    // once. Keep the calendar grid and interpolation independent of FPS.
+    const stride = batch ? Math.max(1, Math.ceil(1 / (30 * S.yr * STEP))) : 1;
+    const dt = STEP * stride;
+    if (!(T >= tF - 1e-9) || T - tF > Math.max(40 * STEP, 4 * dt)) {
       // a jump (or the first frame): start from bare ground at the last late July and run up, a day at a time
       clear(st[cur]);
       clear(st[prev]);
@@ -197,11 +209,16 @@ export function createField(gl, { h, PG, quad }) {
       nR = 0;
       manual.snow = 0;
       tF = startOf(T);
-      while (T - tF > 1 / 365 + STEP) step(tF, tF + 1 / 365, n);
+      while (T - tF > 1 / 365 + dt) step(tF, tF + 1 / 365, n);
     }
-    let k = 0;
-    while (T >= tF + STEP && k++ < 40) step(tF, tF + STEP, n);
-    const al = Math.min(Math.max((T - tF) / STEP, 0), 1); // drawn a step behind, so it never jumps
+    if (stride > 1) {
+      const due = Math.floor((T - tF) / dt);
+      if (due > 0) step(tF, tF + due * dt, n, true);
+    } else {
+      let k = 0;
+      while (T >= tF + STEP && k++ < 40) step(tF, tF + STEP, n);
+    }
+    const al = Math.min(Math.max((T - tF) / dt, 0), 1); // drawn a step behind, so it never jumps
     bt(29, st[prev].t);
     bt(30, st[cur].t);
     quad(PG.fldd, dD, (u) => gl.uniform1f(u('uAl'), al));

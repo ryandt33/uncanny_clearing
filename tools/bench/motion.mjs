@@ -94,7 +94,9 @@ export async function motion(page, size, views, options, record) {
           const setupMs = now() - setup;
           const cv = document.querySelector('#gl');
           const { rs, ql } = window.__sim.info();
-          if (cv.width !== size.width || cv.height !== size.height || rs !== 1 || ql !== 1.15)
+          const { col } = window.__meadow.R.dbgTex.tg;
+          if (cv.width !== size.width || cv.height !== size.height ||
+              col.w !== cv.width || col.h !== cv.height || rs !== 1 || ql !== 1.15)
             throw Error('Unexpected motion render size or quality');
           const intervals = [],
             cpu = [],

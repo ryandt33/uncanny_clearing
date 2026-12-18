@@ -60,7 +60,7 @@ if(run){
  $('eyebrow').textContent=(o.backend==='gpu'?'WebGPU':'WebGL2')+'  /  '+o.mode+'  /  '+run.date.slice(0,10);
  if(o.label)$('title').textContent=o.label;
  $('environment').textContent=[run.host.gpu||run.runs.at(-1)?.adapter,run.host.platform,'Chrome '+run.browser,o.visible?'visible window':'headless'].filter(Boolean).join('  ·  ');
- $('sub').textContent=run.complete?'Native rendering at full density. Measurements describe this machine and configuration.':'Incomplete run. Completed cases are listed below.';
+ $('sub').textContent=run.complete?'Native rendering · '+(run.runs.at(-1)?.quality || 'ultra')+'. Measurements describe this machine and configuration.':'Incomplete run. Completed cases are listed below.';
  if(!run.complete)$('sub').className='warn';
  $('flags').textContent=[run.checkout?.slice(0,10),run.flags.join(' '),o.vars==='{}'?'':o.vars].filter(Boolean).join('  ·  ');
  const root=$('rows');

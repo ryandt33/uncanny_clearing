@@ -1,3 +1,12 @@
+// Quality tier and temporal coverage phase (-1 for MSAA).
+uniform vec2 uQuality;
+float coverageLimit(vec2 pixel,float cutoff){
+ if(uQuality.y<0.)return cutoff;
+ // A low-discrepancy threshold follows the camera's subpixel sequence.
+ // Resolve the fractional edge over time on a single-sample target.
+ float phase=fract(dot(floor(pixel),vec2(.06711056,.00583715)));
+ return max(cutoff,.12+.76*fract(52.9829189*phase+uQuality.y));
+}
 const vec3 SNW=vec3(.90,.90,.89); /* fresh snow albedo, neutral: its blue comes from the sky (docs/design/materials/snow) */
 // Exposed litter shows through a thin cap. Density ranges from 0.1 for
 // fresh powder to 0.5 as it settles. Keep deep, fresh drifts neutral.
@@ -10,7 +19,14 @@ uniform mat4 uVP,uS0,uS1;uniform vec3 uCam,uL,uLE;uniform vec2 uWd;
 uniform float uSVon,uSVf;uniform vec3 uSVc;uniform sampler2D uSkA,uSkB,uHt,uM,uCan,uG2,uSV,uFld;uniform sampler2DShadow uSh;uniform sampler2DArray uTx;
 uniform float uSkM,uSnow,uWet,uFog,uT,uWind,uCov,uFlash,uClip,uSeason,uFrost,uYr,uShK;uniform vec3 uGr,uGr2;uniform vec2 uCO;
 vec4 skyL(vec3 d,float l){float v=sqrt(max(asin(clamp(d.y,-1.,1.)),0.)/(PI*.5));vec2 u=vec2(atan(d.z,d.x)/(2.*PI),clamp(v,.006,.995));if(uSkM>=1.)return textureLod(uSkB,u,l);if(uSkM<=0.)return textureLod(uSkA,u,l);return mix(textureLod(uSkA,u,l),textureLod(uSkB,u,l),uSkM);} // one fetch unless the sky is cross-fading
-vec3 amb(vec3 n){vec3 a=mix(skyL(normalize(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3),6.).rgb,skyL(vec3(0,.8,.6),7.).rgb,.5);
+uniform sampler2D uSkLight;
+vec3 skyLookup(vec3 d,float row){
+ vec2 uv=vec2(d.x-d.z,d.z+d.x)/max(abs(d.x)+abs(d.z)+max(0.,d.y),1.e-5)*.5+.5;
+ float size=float(textureSize(uSkLight,0).x);
+ uv=(uv*(size-1.)+.5)/size;
+ return textureLod(uSkLight,vec2(uv.x,(uv.y+row)*.5),0.).rgb;
+}
+vec3 amb(vec3 n){vec3 a=uQuality.x>0.?skyLookup(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3,0.):mix(skyL(normalize(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3),6.).rgb,skyL(vec3(0,.8,.6),7.).rgb,.5);
  float d=.5-.5*n.y;vec3 b=mix(uGr,vec3(.7),uSnow)*(a*.5+uLE*max(uL.y,0.)*.16);return mix(a*1.20,b*1.18,d*d*.85)+uFlash*vec3(.6,.7,1.)*(.5+.5*n.y);}
 vec4 hmap(vec2 x){return textureLod(uHt,x/160.+.5,0.);}
 // ----- sky visibility (P1/P2 in docs/design): how much open sky a point sees, from the baked volume (svol.fs)
@@ -27,7 +43,7 @@ vec3 ambientFrom(vec4 c,vec3 n){if(uSVon<.5)return amb(n);
  // as amb(), but the crowns take only the sky's share; the light bounced up off the ground is shaded only where the
  // ground itself is (half as much); what the sky doesn't reach is lit by the crowns, by the light the leaves scatter
  float v=clamp((.886227*c.x+1.023327*dot(c.yzw,n))/max(1.5708+1.5708*n.y,.6),0.,1.),vu=clamp((.886227*c.x+1.023327*c.z)/3.1416,0.,1.);
- vec3 a=mix(skyL(normalize(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3),6.).rgb,skyL(vec3(0,.8,.6),7.).rgb,.5);
+ vec3 a=uQuality.x>0.?skyLookup(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3,0.):mix(skyL(normalize(vec3(n.x,.45+max(n.y,0.),n.z)+1e-3),6.).rgb,skyL(vec3(0,.8,.6),7.).rgb,.5);
  float d=.5-.5*n.y,w=d*d*.85;vec3 b=mix(uGr,vec3(.7),uSnow)*(a*.5*vu+uLE*max(uL.y,0.)*.16*(.35+.65*vu));
  return a*1.2*(1.-w)*v+b*1.18*w+(1.-v)*(1.-w)*uSVf*uSVc*(lum(a)+uLE*max(uL.y,0.)*.3183)+uFlash*vec3(.6,.7,1.)*(.5+.5*n.y);}
 vec3 ambP(vec3 p,vec3 n){return ambientFrom(visibilityAt(p),n);}
@@ -46,7 +62,7 @@ float shTap(vec4 a,float o,float px,vec2 fc){a.xy=a.xy*.5+.5;a.z=a.z*.5+.5-.0006
  // every tap lies within ~9 texels, inside the tile's dilated bounds: wholly in front of or behind them, all six agree
  // A single texel means the bounds pass was intentionally skipped.
  ivec2 dims=textureSize(uShM,0);
- if(dims.x>1){
+ if(uQuality.x==0.&&dims.x>1){
   vec2 mm=texelFetch(uShM,ivec2(clamp(vec2(a.x*.5+o,a.y),0.,.99999)*vec2(dims)),0).rg;
   if(a.z<=mm.x)return 1.;
   if(a.z>mm.y)return 0.;
@@ -61,6 +77,13 @@ float shTap(vec4 a,float o,float px,vec2 fc){a.xy=a.xy*.5+.5;a.z=a.z*.5+.5-.0006
  float r=(jitter?phi+.22*(rnd-.5):phi)*6.283+max(0.,uShadowPhase.x);
  vec2 axis=vec2(cos(r),sin(r))*px;
  mat2 rot=mat2(axis,vec2(-axis.y,axis.x));
+ if(uQuality.x>0.){
+  // Rotate a diametric pair through the filter disc over the TAA sequence.
+  vec2 off=axis*(1.062*sqrt(1.+4.*j));
+  off.x*=.5;
+  vec2 uv=vec2(a.x*.5+o,a.y);
+  return .5*(texture(uSh,vec3(uv+off,a.z))+texture(uSh,vec3(uv-off,a.z)));
+ }
  float sum=0.;
  {vec2 u=a.xy+rot*vec2(0.38462303,0.98930875)*sqrt(0.+j);sum+=texture(uSh,vec3(u.x*.5+o,u.y,a.z));}
  {vec2 u=a.xy+rot*vec2(-0.95186024,-0.46971136)*sqrt(2.-j);sum+=texture(uSh,vec3(u.x*.5+o,u.y,a.z));}
@@ -78,7 +101,8 @@ float shadow(vec3 p,vec3 n,vec2 fc){
  return mix(1.,s,uShK);}
 vec3 fogc(vec3 c,vec3 p){vec3 v=p-uCam;float d=length(v);v/=d;float m=max(dot(v,uL),0.);
  float h=exp(-max(p.y,0.)*.05);float f=1.-exp(-d*uFog*h-pow(d*uFog*.55,2.));
- vec3 s=skyL(normalize(vec3(v.x,.05+max(v.y,0.),v.z)),4.).rgb*.82+uLE*(.006*pow(m,5.)+.003)*(1.-uCov*.7)+uFlash*.3;return mix(c,s,clamp(f,0.,1.));}
+ vec3 dir=vec3(v.x,.05+max(v.y,0.),v.z);
+ vec3 s=(uQuality.x>0.?skyLookup(dir,1.):skyL(normalize(dir),4.).rgb)*.82+uLE*(.006*pow(m,5.)+.003)*(1.-uCov*.7)+uFlash*.3;return mix(c,s,clamp(f,0.,1.));}
 // cut-paper mode (docs/design README F.1): every piece (a leaf, a blade, a trunk) becomes one flat piece of construction
 // paper. The paper is chosen from the piece's own colour (its albedo) and its seed, never from how it is lit at this
 // instant, so a leaf moving in the wind keeps its paper; the seed shifts lightness so neighbouring pieces pick different

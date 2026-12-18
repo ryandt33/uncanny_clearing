@@ -7,6 +7,7 @@ import { platform, release, totalmem } from 'node:os';
 import { launch, open, args, waitReady } from './gpu.mjs';
 import { trackWebGPU } from './resources.mjs';
 import { report } from './report.mjs';
+import { profiles } from '../../src/gl/quality.js';
 
 const defaults = {
   url: 'http://127.0.0.1:5173/',
@@ -14,6 +15,7 @@ const defaults = {
   mode: 'static',
   backend: 'gpu',
   sizes: '1920x1080',
+  quality: '',
   views: 'v6',
   cases: '',
   frames: '16',
@@ -49,6 +51,8 @@ const gpu = backend === 'gpu',
   warmup = integer('warmup');
 if (!['static', 'memory', 'smoke', 'motion', 'profile'].includes(mode) || !['gpu', 'gl'].includes(backend))
   throw Error('Invalid mode or backend');
+if (o.quality && !Object.hasOwn(profiles, o.quality))
+  throw Error('Expected --quality ' + Object.keys(profiles).join(' | '));
 if (o.sequence && mode !== 'motion') throw Error('--sequence requires --mode motion');
 if (mode === 'memory' && !gpu) throw Error('Memory tracking requires WebGPU');
 if (o.ref && mode !== 'static') throw Error('Paired runs require --mode static');
@@ -115,6 +119,7 @@ async function connect(name, url, size) {
   const start = performance.now();
   const flags = {
     ...(name === 'candidate' ? JSON.parse(o.vars) : {}),
+    ...(name === 'candidate' && o.quality ? { __quality: o.quality } : {}),
     __bench: 1,
     __gpu: +gpu,
     __n: warmup,
@@ -151,9 +156,13 @@ async function connect(name, url, size) {
       ratio: devicePixelRatio,
       initial: window.__initial,
       shadows: m?.R.dbgTex.SZ,
+      quality: s.info().quality,
+      msaa: m?.R.dbgTex.SAMP,
       css: [innerWidth, innerHeight],
     };
   }, gpu);
+  if (flags.__quality && info.quality !== flags.__quality)
+    throw Error('Expected ' + flags.__quality + ' quality, got ' + info.quality);
   const metadata = { name, url, bootMs, flags, ...info };
   result.runs.push(metadata);
   console.log(name, info.adapter, 'boot ms', Math.round(bootMs));

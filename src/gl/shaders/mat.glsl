@@ -2,7 +2,7 @@ uniform sampler2DArray uNm;
 mat3 cotan(vec3 N,vec3 p,vec2 uv){vec3 a=dFdx(p),b=dFdy(p);vec2 c=dFdx(uv),d=dFdy(uv);vec3 bp=cross(b,N),ap=cross(N,a);vec3 T=bp*c.x+ap*d.x,B=bp*c.y+ap*d.y;float s=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-20));return mat3(T*s,B*s,N);}
 // GGX with height-correlated visibility; cavities block highlights
 float ggx(vec3 n,vec3 v,vec3 l,float r,float f0){vec3 h=normalize(v+l);float a=r*r,a2=a*a,nh=max(dot(n,h),0.),nl=max(dot(n,l),0.),nv=max(dot(n,v),.03),d=nh*nh*(a2-1.)+1.;float V=.5/(nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2)+1e-4);return min(a2/(PI*d*d)*V*(f0+(1.-f0)*pow(1.-max(dot(v,h),0.),5.))*nl,8.);}
-vec3 envS(vec3 n,vec3 v,float r,float f0){float nv=clamp(abs(dot(n,v)),.12,1.);float F=f0+(max(1.-r,f0)-f0)*pow(1.-nv,5.);vec3 R=reflect(-v,n);return skyL(normalize(R+vec3(0,.05+.5*r,0)),2.+5.*r).rgb*F*smoothstep(-.5,.4,R.y);}
+vec3 envS(vec3 n,vec3 v,float r,float f0){float nv=clamp(abs(dot(n,v)),.12,1.);float F=f0+(max(1.-r,f0)-f0)*pow(1.-nv,5.);vec3 R=reflect(-v,n);vec3 D=R+vec3(0,.05+.5*r,0);return (uQuality.x>0.?skyLookup(D,1.):skyL(normalize(D),2.+5.*r).rgb)*F*smoothstep(-.5,.4,R.y);}
 // the sky reflection seen through the canopy: what the sky-visibility volume lets through along the mirror direction
 vec3 envFrom(vec4 c,vec3 n,vec3 v,float r,float f0){vec3 R=reflect(-v,n);return envS(n,v,r,f0)*skyVisFrom(c,normalize(R+vec3(0,.3,0)));}
 // parallax occlusion: walk the view ray through the height field, then walk towards the sun for self-shadow

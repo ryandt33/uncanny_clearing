@@ -1,3 +1,4 @@
+uniform float uLightScale;
 uniform sampler2D uDp;uniform vec4 uPj;uniform vec3 uCm,uU,uV,uW; // uPj: fx,fy,A,B
 uniform vec2 uJt;
 float zl(float d){return uPj.w/((d*2.-1.)+uPj.z);}
