@@ -15,7 +15,21 @@ try {
   page.on('console', m => {
     if (m.type() === 'error' || m.text().includes('GL_INVALID')) errors.push(m.text());
   });
-  await page.addInitScript(() => localStorage.setItem('living-meadow-quality', 'ultra'));
+  await page.addInitScript(() => {
+    localStorage.setItem('living-meadow-quality', 'ultra');
+    if (!window.GPUCommandEncoder) return;
+    const proto = GPUCommandEncoder.prototype;
+    const begin = proto.beginRenderPass;
+    window.depthOnlyPasses = 0;
+    proto.beginRenderPass = function (descriptor) {
+      const colors = descriptor.colorAttachments;
+      if (descriptor.depthStencilAttachment && !colors.some(Boolean)) {
+        if (colors.length) throw Error('Depth-only pass has unused color attachment slots');
+        window.depthOnlyPasses++;
+      }
+      return begin.call(this, descriptor);
+    };
+  });
   for (const query of ['?debug', '?debug&gl']) {
     await page.goto(new URL(query, url).href);
     try {
@@ -26,6 +40,7 @@ try {
       console.log(run);
       assert.equal(run.error, undefined);
       assert.equal(run.quality, 'low');
+      if (run.backend === 'WebGPU') assert.ok(await page.evaluate(() => window.depthOnlyPasses > 0));
       if (query.includes('gl')) assert.equal(run.backend, 'WebGL2');
       assert.ok(run.resolution[0] * run.resolution[1] <= 320000);
       assert.equal(run.shadowSize, 1024);

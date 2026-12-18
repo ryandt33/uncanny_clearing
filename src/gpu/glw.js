@@ -522,6 +522,9 @@ ${roundRGB}
   // the attachments a draw into framebuffer f writes, in fragment output order
   function targetsOf(f) {
     const cols = f.canvas ? [cvAtt()] : f.db.map((b) => (b === K.NONE ? null : f.col[b - K.COLOR_ATTACHMENT0] || null));
+    // WebGL drawBuffers([NONE]) means depth only. Give the WebGPU pass
+    // and its pipelines zero color slots, preserving indices in mixed passes.
+    if (f.dep && !cols.some(Boolean)) cols.length = 0;
     return { cols, dep: f.canvas ? null : f.dep };
   }
   const attView = (a) =>
