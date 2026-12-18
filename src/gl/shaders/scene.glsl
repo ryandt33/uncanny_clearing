@@ -120,23 +120,35 @@ vec3 skyPaper(vec3 c){vec3 d=c*uPx;d=d/(1.+.6*d);vec3 k=okl(pow(max(d,vec3(0)),v
  for(int j=0;j<7;j++){int i=j==0?20:j==1?0:j==2?1:j==3?2:j==4?3:j==5?13:17;vec3 e=k-okl(pp(i));e.yz*=1.5;float q=dot(e,e);if(q<bd){bd=q;bi=i;}}return pp(bi);}
 /* for what has no albedo of its own (the sky): from the exposed colour */
 vec3 fogp(vec3 c,vec3 p,float s){if(uPap<.5)return fogc(c,p);vec3 d=c*uPx;d=d/(1.+.6*d);d=pow(max(d,vec3(0)),vec3(.4545));return pp(pmatch(d));}
-// wind moves trunks, branches and leaves with the same field so nothing detaches
-// tree motion in wind, in the tree's local frame (l, metres; tr = world position and yaw). Hierarchical, as a tree moves:
-// the trunk bends downwind with height^2 (nearly length-preserving) and sways slowly at its own frequency; major limbs move
-// as units (phase set by crown sector, not by vertex position, so nothing ripples along a branch), bobbing mostly
-// vertically with amplitude growing along their length; twigs jitter faster on top. All driven by the same travelling
-// gust field as the grass, sampled at each vertex's world position, so a gust crosses the meadow and then the crown.
-vec3 sway(vec3 l,float ph,vec4 tr){float h=max(l.y,0.),r=length(l.xz),cs=cos(tr.w),sn=sin(tr.w);
- vec2 wl=vec2(cs*uWd.x-sn*uWd.y,sn*uWd.x+cs*uWd.y);/* the world wind direction in this tree's frame */
- vec2 wp=tr.xz+vec2(cs*l.x+sn*l.z,-sn*l.x+cs*l.z);float gu=smoothstep(.3,.75,textureLod(uTx,vec3(wp*.02-uWd*uT*.035,5.),2.).a);
- float G=uWind*(.35+.9*gu);
- /* trunk: mean bend plus a slow natural sway (~0.3 Hz) whose size follows the gust */
- float tb=(.6+.4*sin(uT*1.9+ph)*gu+.25*sin(uT*3.1+ph*1.7))*G*h*h*.0018;
- vec3 d=vec3(wl.x,0,wl.y)*tb+vec3(-wl.y,0,wl.x)*sin(uT*1.4+ph*2.1)*G*h*h*.00025;d.y-=dot(d.xz,d.xz)/max(2.*h,1.);
- /* limbs: phase from crown sector and height band (smooth over a limb), amplitude ~ reach^1.5 */
- float an=atan(l.z,l.x),lp=ph+sin(an*2.+ph)*1.6+sin(an*5.+ph*3.)*.8+l.y*.18,lr=pow(max(r-.4,0.),1.5);
- float bo=sin(uT*(4.6+.6*sin(ph))+lp)+.45*sin(uT*7.3+lp*1.9);
- d+=(vec3(0,1,0)+vec3(wl.x,0,wl.y)*.45)*bo*G*gu*lr*.006+vec3(wl.x,0,wl.y)*G*lr*.004;
- /* twigs: small, faster, finer-scale */
- float tw=r*smoothstep(1.,3.,r);d+=vec3(sin(uT*11.+l.x*3.1+lp),sin(uT*9.7+l.z*2.7+lp)*.6,cos(uT*10.3+l.y*2.9+lp))*G*(.3+gu)*tw*.0035;
- return d;}
+// The wind transform is shared by the wood and every attached shoot.
+// A rational small-angle rotation preserves length even at the gust peak.
+uniform vec4 uBend;
+vec3 turned(vec3 v,vec3 spin){
+ vec3 a=cross(spin,v);
+ return v+(a+.5*cross(spin,a))/(1.+.25*dot(spin,spin));
+}
+vec3 sway(vec3 l,float centreY,float forkWord,float scale,out vec3 spin){
+ uint bits=floatBitsToUint(forkWord);
+ vec3 pivot=vec3(0.,centreY,0.);
+ vec3 extra=vec3(0.);
+ if(bits!=0u){
+  pivot=(vec3(float(bits&255u),float((bits>>8u)&255u),float((bits>>16u)&255u))-vec3(128.,0.,128.))
+        *vec3(.0625,1./12.,.0625)*scale;
+  float compliance=.44+.56*float((bits>>26u)&7u)/7.;
+  float side=float((bits>>24u)&3u)/1.5-1.;
+  vec2 a=uBend.zw*compliance;
+  // Side forks rock and twist slightly around their actual attachment.
+  // No spatial phase function runs along the length of the wood.
+  extra=vec3(a.y+.35*side*a.x,side*(a.x+a.y)*.6,-a.x+.35*side*a.y);
+ }
+ float h=max(0.,pivot.y);
+ vec2 slope=2.*h*uBend.xy;
+ vec3 stem=vec3(slope.y,0.,-slope.x);
+ spin=stem+extra;
+ // Bend the main axis, then rotate each entire limb with its tangent.
+ // Integrating the vertical component to second order shortens the stem
+ // projection as it leans. Use one height per ring, including bark relief.
+ vec3 anchor=vec3(0.,pivot.y,0.);
+ vec3 shift=vec3(.5*slope.x,-dot(slope,slope)/6.,.5*slope.y)*h;
+ return shift+(turned(pivot-anchor,stem)-(pivot-anchor))+(turned(l-pivot,spin)-(l-pivot));
+}

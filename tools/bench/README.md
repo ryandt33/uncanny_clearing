@@ -28,6 +28,8 @@ Visible mode uses normal browser pacing. Compare against its own baseline. The e
 
 ## Developer checks
 
+The [branch motion checks](../../docs/work/branch-motion.md) cover limb length, gusts and single-frame brightness reversals.
+
 `npm test` checks release dates, clustered leaves, wind integration, downstream flow, stone wakes, reed contact and tree geometry. `npm run lint` and `npm run build` check the working tree and production bundle. The following tools use `npm run dev` on port 5173 in another terminal. Pass `--url` if the address differs.
 
 ```sh

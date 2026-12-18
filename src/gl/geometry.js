@@ -1,3 +1,4 @@
+import { TUBE_BYTES, SHOOT_BYTES } from '../world/branchWind';
 import { fernTemplate } from './bracken';
 import { branchStrips, tubeRanges } from './tube';
 import { TAU } from '../core/math';
@@ -274,11 +275,12 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
     const tubeVao = (vb, ix) =>
       treeVao(() => {
         treeBuf(vb);
-        attr(0, 3, FLT, 0, 52, 0);
-        attr(1, 3, FLT, 0, 52, 12);
-        attr(2, 4, gl.BYTE, 1, 52, 24);
-        attr(3, 4, FLT, 0, 52, 28);
-        attr(4, 2, FLT, 0, 52, 44);
+        attr(0, 3, FLT, 0, TUBE_BYTES, 0);
+        attr(1, 3, FLT, 0, TUBE_BYTES, 12);
+        attr(2, 4, gl.BYTE, 1, TUBE_BYTES, 24);
+        attr(3, 4, FLT, 0, TUBE_BYTES, 28);
+        attr(4, 2, FLT, 0, TUBE_BYTES, 44);
+        attr(5, 1, FLT, 0, TUBE_BYTES, 52);
         treeBuf(ix, gl.ELEMENT_ARRAY_BUFFER);
       });
     const m = { k, tbs: g.tbs, n: g.n, lod: g.lod, nodes: g.nodes, cb: g.cb, bounds: treeBounds(g) };
@@ -302,10 +304,10 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
         bytes, type: bytes === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT };
     }
     m.indexType = indices.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
-    // a cluster stream (24 bytes per cluster) with one vertex array per template and clusters-per-instance;
+    // a cluster stream (28 bytes per cluster) with one vertex array per template and clusters-per-instance;
     // padded so the spare copies of a draw's last instance read inside the buffer (stride up to 16, 4 copies)
     const stream = (bytes) => {
-      const cb = new Uint8Array(bytes.byteLength + 4 * 16 * 24 * 2);
+      const cb = new Uint8Array(bytes.byteLength + 4 * 16 * SHOOT_BYTES * 2);
       cb.set(bytes);
       const b = treeBuf(cb),
         lv = {};
@@ -326,11 +328,11 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
     };
     Object.assign(m, stream(new Uint8Array(g.cb)));
     // WebGL limits vertex attribute strides to 255 bytes. Even a single
-    // cluster at stride 16 needs 384. Store that sparse view separately.
+    // cluster at stride 16 needs 448. Store that sparse view separately.
     if (!gl.isGPU) {
-      const src = new Uint8Array(g.cb), sparse = new Uint8Array(Math.ceil(g.tbs.length / 16) * 24);
+      const src = new Uint8Array(g.cb), sparse = new Uint8Array(Math.ceil(g.tbs.length / 16) * SHOOT_BYTES);
       for (let i = 0; i < g.tbs.length; i += 16)
-        sparse.set(src.subarray(i * 24, i * 24 + 24), i / 16 * 24);
+        sparse.set(src.subarray(i * SHOOT_BYTES, i * SHOOT_BYTES + SHOOT_BYTES), i / 16 * SHOOT_BYTES);
       m.sparse16 = treeBuf(sparse);
     }
     // twigs: leaf.vs draws a twig spray on only 46% of clusters, chosen by the cluster's own random byte. Each
@@ -343,15 +345,15 @@ export function createGeometry(gl, { buf, attr, vao }, solid) {
       for (const k of [1, 2, 4, 8]) {
         const keep = [];
         for (let i = 0; i < nc; i += k) {
-          const rn = Math.max(C8[i * 24 + 19] / 127, -1) * 0.5 + 0.5,
+          const rn = Math.max(C8[i * SHOOT_BYTES + 19] / 127, -1) * 0.5 + 0.5,
             f = rn * 77.7 - Math.floor(rn * 77.7);
           if (f <= 0.4605 || f > 0.9999) keep.push(i);
         }
-        const by = new Uint8Array(keep.length * 24),
+        const by = new Uint8Array(keep.length * SHOOT_BYTES),
           src = new Uint8Array(g.cb),
           tb = new Float32Array(keep.length);
         keep.forEach((i, j) => {
-          by.set(src.subarray(i * 24, i * 24 + 24), j * 24);
+          by.set(src.subarray(i * SHOOT_BYTES, i * SHOOT_BYTES + SHOOT_BYTES), j * SHOOT_BYTES);
           tb[j] = g.tbs[i];
         });
         m.tw[k] = { ...stream(by), tbs: tb, cb: !owner && k === 1 ? by.buffer : null };

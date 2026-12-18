@@ -1,12 +1,12 @@
 #if defined(WGPU) && defined(SHADOW) && !defined(PRE) && !defined(TWIG)
 #define CAST_LEAF
 #endif
-layout(location=0)in vec4 aL;layout(location=1)in vec4 aP0;layout(location=2)in vec4 aD0;layout(location=3)in float aE0;
+layout(location=0)in vec4 aL;layout(location=1)in vec4 aP0;layout(location=2)in vec4 aD0;layout(location=3)in vec2 aE0;
 // four clusters per instance (copy index in aL.w): a lone 12–100 vertex leaf or twig mesh leaves most of the GPU's
 // vertex batch idle, so instancing them one by one cost about twice their real work
-layout(location=4)in vec4 aP1;layout(location=5)in vec4 aD1;layout(location=6)in float aE1;
-layout(location=7)in vec4 aP2;layout(location=8)in vec4 aD2;layout(location=9)in float aE2;
-layout(location=10)in vec4 aP3;layout(location=11)in vec4 aD3;layout(location=12)in float aE3;uniform vec2 uMC;
+layout(location=4)in vec4 aP1;layout(location=5)in vec4 aD1;layout(location=6)in vec2 aE1;
+layout(location=7)in vec4 aP2;layout(location=8)in vec4 aD2;layout(location=9)in vec2 aE2;
+layout(location=10)in vec4 aP3;layout(location=11)in vec4 aD3;layout(location=12)in vec2 aE3;uniform vec2 uMC;
 uniform vec4 uTr,uTg,uLf,uSp;uniform vec2 uBl;uniform vec4 uFal;uniform float uTwig;uniform float uLife,uH,uKS,uDrp,uNd,uKn;uniform vec3 uTh; // uTh: thinning kc, first cluster, stride // uLf: len,width,amount,autumn ; uSp: count,twig,size,type
 out vec3 vP,vN;out vec2 vU;out vec4 vC;flat out float vTy;out float vLy;
 // keep a rank-rk element at thinning k (1 = keep all): fades out over a band that opens from zero width as k leaves 1
@@ -39,8 +39,20 @@ vec3 twigBend(float h,vec3 side,float t){
  return side*(t*end+bow*(sin(2.5+6.*h)-.5*end))-vec3(0,.9*uDrp*(t-.25*bow),0);
 }
 #endif
+// Tilt the whole terminal shoot about its attachment. The same packed
+// seed drives both the woody twig and its leaves, needles or distant spray.
+vec3 shootPose(vec3 point,vec3 root,float word,float seed,out vec3 spin){
+ float pulse=sin(uT*(4.1+1.4*seed)+seed*37.);
+ vec3 tip=vec3(uBend.w,0.,-uBend.z)*.85
+         +vec3(.007,.003,.004)*(uWind*pulse);
+ vec3 l=alW((root+turned(point-root,tip))*uTg.y,uTr);
+ vec3 delta=sway(l,root.y*uTg.y,word,uTg.y,spin);
+ spin+=tip;
+ return l+delta;
+}
 void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;vLy=0.;return;}
- int cp=int(aL.w+.5);vec4 aP=aP0,aD=aD0;float aE=aE0;if(cp==1){aP=aP1;aD=aD1;aE=aE1;}else if(cp==2){aP=aP2;aD=aD2;aE=aE2;}else if(cp==3){aP=aP3;aD=aD3;aE=aE3;}
+ int cp=int(aL.w+.5);vec4 aP=aP0,aD=aD0;vec2 record=aE0;if(cp==1){aP=aP1;aD=aD1;record=aE1;}else if(cp==2){aP=aP2;aD=aD2;record=aE2;}else if(cp==3){aP=aP3;aD=aD3;record=aE3;}
+ float aE=record.x;vec3 spin;
  float ci=float(gl_InstanceID)*uMC.x+aL.w;if(ci>=uMC.y){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;vLy=0.;return;}
  float g=uTg.x,rn=aD.w*.5+.5;float a=g-aP.w;
 #ifdef TWIG
@@ -59,11 +71,10 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
   len*=.62-.10*j+.2*h;
  }
  vec3 q=b+len*(ax*t+.07*twigBend(h,side,t));
- vec3 l=alW(q*uTg.y,uTr);
- l+=sway(l,uTg.z,uTr);
+ vec3 l=shootPose(q,aP.xyz,record.y,rn,spin);
  float cs=cos(uTr.w),sn=sin(uTr.w);
  vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;
- vec3 wa=vec3(cs*ax.x+sn*ax.z,ax.y,-sn*ax.x+cs*ax.z);
+ ax=turned(ax,spin);vec3 wa=vec3(cs*ax.x+sn*ax.z,ax.y,-sn*ax.x+cs*ax.z);
  vec3 tc=uCam-vP;
  float ds=length(tc);
  tc/=ds;
@@ -80,7 +91,7 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
 #ifndef NDL
  if(uTwig>.5){s=smoothstep(0.,.03,a)*(1.-smoothstep(uLife-.12,uLife-.04,a))*(1.-smoothstep(aE-.05,aE,g));if(s<.02||fract(rn*77.7)>mix(.46,.14,uPap)){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=vec4(0);vTy=0.;vLy=0.;return;}
   vec3 d=normalize(aD.xyz);vec3 x=normalize(cross(d,abs(d.y)<.9?vec3(0,1,0):vec3(1,0,0))),z=cross(d,x);float j=aL.z,K=s*uKS,h=fract(rn*57.3+j*.37),az=j*2.4+rn*31.;vec3 sd=x*cos(az)+z*sin(az);vec3 b=aP.xyz,ax=d;float Ln=uSp.y*1.15*K;
-  if(j>.5){b+=d*Ln*(.12+.21*j);ax=normalize(d*.72+sd*(.55+.3*h)+vec3(0,.12-uDrp*.3,0));Ln*=.62-.10*j+.2*h;}float t=aL.x;vec3 q=b+ax*t*Ln+(sd*sin(t*5.+h*6.)+vec3(0,-uDrp*t*t*.9,0))*Ln*.07;vec3 l=q*uTg.y;l=alW(l,uTr);l+=sway(l,uTg.z,uTr);float cs=cos(uTr.w),sn=sin(uTr.w);vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;vec3 wa=vec3(cs*ax.x+sn*ax.z,ax.y,-sn*ax.x+cs*ax.z);vec3 tc=uCam-vP;float ds=length(tc);tc/=ds;vec3 w=normalize(cross(wa,tc)+1e-5);float r=max((j<.5?.0019:.0013)*(1.15-.85*t)*uTg.y,ds*.00023);vP+=w*aL.y*r;vN=normalize(w*aL.y*.9+tc*.6);vU=vec2(t,aL.y);vC=vec4(h,.85,rn,0.);vLy=0.;vTy=9.;gl_Position=uVP*vec4(vP,1);return;}
+  if(j>.5){b+=d*Ln*(.12+.21*j);ax=normalize(d*.72+sd*(.55+.3*h)+vec3(0,.12-uDrp*.3,0));Ln*=.62-.10*j+.2*h;}float t=aL.x;vec3 q=b+ax*t*Ln+(sd*sin(t*5.+h*6.)+vec3(0,-uDrp*t*t*.9,0))*Ln*.07;vec3 l=shootPose(q,aP.xyz,record.y,rn,spin);float cs=cos(uTr.w),sn=sin(uTr.w);vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;ax=turned(ax,spin);vec3 wa=vec3(cs*ax.x+sn*ax.z,ax.y,-sn*ax.x+cs*ax.z);vec3 tc=uCam-vP;float ds=length(tc);tc/=ds;vec3 w=normalize(cross(wa,tc)+1e-5);float r=max((j<.5?.0019:.0013)*(1.15-.85*t)*uTg.y,ds*.00023);vP+=w*aL.y*r;vN=normalize(w*aL.y*.9+tc*.6);vU=vec2(t,aL.y);vC=vec4(h,.85,rn,0.);vLy=0.;vTy=9.;gl_Position=uVP*vec4(vP,1);return;}
 #endif
 #ifndef CAST_LEAF
 #ifndef NDL
@@ -112,14 +123,14 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
   vec3 d=normalize(aD.xyz),hs=normalize(cross(d,vec3(0,1,0))+1e-4);float side=mod(j,2.)<.5?1.:-1.,q2=fract(ri*5.3),fr=j<.5?.35:.02+.23*j;
   vec3 ax=j<.5?d:normalize(d*(.62+.25*q2)+hs*side*(.62+.2*q2)+vec3(0,.10-.22*q2,0));float K=uSp.z*s*uKS,Ls=uLf.x*(j<.5?1.1:.72+.4*q2);
 #ifdef SPRAY
-  float t=aL.x,f=t,hm=fract(ri*7.31+t*.38+aL.y*.21);
+  float t=aL.x,hm=fract(ri*7.31+t*.38+aL.y*.21);
   vec3 nd=normalize(ax-vec3(0,.16,0));
   vec3 c=aP.xyz+d*fr*uSp.y*K+(ax*t-vec3(0,t*t*.16,0))*Ls*K;
 #else
   float t=aL.x,f,hm;
   vec3 nd,c;
   if(stem){
-   f=parent?0.:t;hm=ri;
+   hm=ri;
    nd=parent?d:normalize(ax-vec3(0,.32*t,0));
    c=aP.xyz+(parent ? d*t*uSp.y : d*fr*uSp.y+(ax*t-vec3(0,t*t*.16,0))*Ls)*K;
   }else{
@@ -130,8 +141,8 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
   }
 #endif
   vec3 q=aP.xyz-vec3(0,uH*g*.6,0),no=normalize(q+vec3(0,.12*uH*g,0));
-  vec3 l=c*uTg.y;l=alW(l,uTr);l+=sway(l,uTg.z,uTr);l+=vec3(sin(uT*5.3+ri*40.),cos(uT*6.1+ri*70.),sin(uT*4.7+ri*20.))*f*uLf.x*uWind*.10;
-  float cs=cos(uTr.w),sn=sin(uTr.w);vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;vec3 wa=normalize(vec3(cs*nd.x+sn*nd.z,nd.y,-sn*nd.x+cs*nd.z)),wn=vec3(cs*no.x+sn*no.z,no.y,-sn*no.x+cs*no.z);
+  vec3 l=shootPose(c,aP.xyz,record.y,rn,spin);
+  float cs=cos(uTr.w),sn=sin(uTr.w);vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;nd=turned(nd,spin);vec3 wa=normalize(vec3(cs*nd.x+sn*nd.z,nd.y,-sn*nd.x+cs*nd.z)),wn=vec3(cs*no.x+sn*no.z,no.y,-sn*no.x+cs*no.z);
   vec3 tc=uCam-vP;float ds=length(tc);tc/=ds;vec3 w=normalize(cross(wa,tc)+1e-5);
 #ifdef SPRAY
   // Fit projected union area to the original spiral over distance and viewing angle.
@@ -217,12 +228,20 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
     W*=fl>.5?1.22:ty<.5?1.18:ty<1.5?1.25:ty<2.5?1.48:1.43;
    }else v=0.;
   }
+  // Rotate the blade about its petiole. Translating just the tip used
+  // to stretch the blade while leaving its lighting normal stationary.
+  // Pick the lit side ONCE from the rest frame. Choosing it after
+  // flutter would flip the normal every time a blade crossed the radial.
+  float faceSign=dot(n,no)<0.?-1.:1.;
+  vec3 flutter=min(uWind,1.)*(w*(.047*sin(uT*(4.3+1.4*ri)+ri*40.))
+                    +ax*(.033*cos(uT*(5.1+2.3*ri)+ri*70.)));
+  ax=turned(ax,flutter);w=turned(w,flutter);n=turned(n,flutter);
   axis0=ax;width0=w;
   blade=vec3((u+.12)*L,v*W,abs(v)*.22*W-u*u*.16*L)*K*uTg.y;
-  cb=aP.xyz+d*(i+.6)/uSp.x*uSp.y*K; c=aP.xyz+d*(i+.6)/uSp.x*uSp.y*K+(ax*(u+.12)*L+w*v*W+n*(abs(v)*.22*W-u*u*.16*L))*K;n=normalize(n+w*v*.35);}
- vec3 l=c*uTg.y;l=alW(l,uTr);l+=sway(l,uTg.z,uTr);l+=vec3(sin(uT*5.3+ri*40.),cos(uT*6.1+ri*70.),sin(uT*4.7+ri*20.))*u*uLf.x*uWind*.10;
+  cb=aP.xyz+d*(i+.6)/uSp.x*uSp.y*K; c=aP.xyz+d*(i+.6)/uSp.x*uSp.y*K+(ax*(u+.12)*L+w*v*W+n*(abs(v)*.22*W-u*u*.16*L))*K;n=normalize(n+w*v*.35)*faceSign;}
+ vec3 l=shootPose(c,aP.xyz,record.y,rn,spin);
  float cs=cos(uTr.w),sn=sin(uTr.w);vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;
- n=dot(n,no)<0.?-n:n;n=normalize(n*.62+no*.6);vN=vec3(cs*n.x+sn*n.z,n.y,-sn*n.x+cs*n.z);
+ n=turned(normalize(n*.62+no*.6),spin);vN=vec3(cs*n.x+sn*n.z,n.y,-sn*n.x+cs*n.z);
  vLy=outline?-1.:0.;
 #ifndef OUTLINE
  if(lg>.5&&att<.5){
@@ -243,7 +262,7 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
   float rise=.49+1.01*punch+.14*q1;
   float burst=1.10+2.08*punch;
   float glide=.12+.22*q1;
-  vec3 lb=alW(cb*uTg.y,uTr),lw=lb+sway(lb,uTg.z,uTr);vec3 Pn=vec3(cs*lb.x+sn*lb.z,lb.y,-sn*lb.x+cs*lb.z)+uTr.xyz,Ps=vec3(cs*lw.x+sn*lw.z,lw.y,-sn*lw.x+cs*lw.z)+uTr.xyz;
+  vec3 lb=alW(cb*uTg.y,uTr),lw=shootPose(cb,aP.xyz,record.y,rn,spin);vec3 Pn=vec3(cs*lb.x+sn*lb.z,lb.y,-sn*lb.x+cs*lb.z)+uTr.xyz,Ps=vec3(cs*lw.x+sn*lw.z,lw.y,-sn*lw.x+cs*lw.z)+uTr.xyz;
   float fall0=max(Pn.y+rise-max(hmap(Pn.xz).r,WY),0.)/vs;
   vec2 landing=Pn.xz+wind*(burst*(1.-exp(-1.27*fall0))+glide*fall0);
   float yg=max(hmap(landing).r,WY);
@@ -271,6 +290,7 @@ void main(){if(uDbg>.5){gl_Position=vec4(2,2,2,1);vP=vN=vec3(0);vU=vec2(0);vC=ve
   float turn=free*((q1-.5)*1.65*tt+.58*sin(swing*.68));
   float pitch=tum?mix(2.*PI*floor(.5+(1.4*om*Tf+.45)/(2.*PI)),1.4*om*tt+.45,airborne):airborne*.82*cos(swing);
   float bank=airborne*.51*sin(swing*1.13);
+  axis0=turned(axis0,spin);width0=turned(width0,spin);
   vec2 bearing=normalize(axis0.xz+vec2(1.e-6,0.));
   if(free<1.){
    vec3 y0=vec3(bearing.y,0,-bearing.x);

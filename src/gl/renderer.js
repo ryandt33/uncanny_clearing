@@ -1,3 +1,5 @@
+import { treeWind } from '../sim/treeWind';
+import { SHOOT_WORDS, SHOOT_BYTES } from '../world/branchWind';
 import { createAirflow } from '../sim/airflow';
 import { fernLevel } from './bracken';
 import { TAU, clamp, lerp, ss, n2, add, sub, mul, nrm, cross, dot, lum, mm, view, persp } from '../core/math';
@@ -478,18 +480,20 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       a0 /= k;
       k = 1;
     }
-    const st = 24 * k * M;
+    const st = SHOOT_BYTES * k * M;
     for (let c = 0; c < M; c++) {
-      const o = (a0 + c * k) * 24,
+      const o = (a0 + c * k) * SHOOT_BYTES,
         l = 1 + 3 * c;
       gl.vertexAttribPointer(l, 4, FLT, false, st, o);
       gl.vertexAttribPointer(l + 1, 4, gl.BYTE, true, st, o + 16);
-      gl.vertexAttribPointer(l + 2, 1, FLT, false, st, o + 20);
+      gl.vertexAttribPointer(l + 2, 2, FLT, false, st, o + 20);
     }
     gl.uniform2f(u('uMC'), M, n);
   }
   const cullShoots = createShootCull(gl), cullTwigs = createShootCull(gl);
   let castsShadow;
+  const windCache = new WeakMap();
+  let windFrame = 0;
   function drawTrees(list, VP, eye, clip, sh, lq, bk, inner) {
     const s = E.season;
     const vs = [];
@@ -525,7 +529,17 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         const radius = r + 0.65 * reach + 1.9 + 0.8 * W.wind;
         if (!vis(VP, t.x + 0.43 * reach, t.y + h * 0.5, t.z - 0.255 * reach, radius)) continue;
       }
-      if (sh && castsShadow && t.mesh && t.pop == null && !drift && !castsShadow(t)) continue;
+      // Reuse the same pose for bark, shoots, both shadow cascades and reflections.
+      let wind = windCache.get(t);
+      if (!wind) {
+        wind = { frame: -1, pose: new Float32Array(4) };
+        windCache.set(t, wind);
+      }
+      if (wind.frame !== windFrame) {
+        treeWind(wind.pose, t, q, ls.amt, W, S.t);
+        wind.frame = windFrame;
+      }
+      if (sh && castsShadow && t.mesh && t.pop == null && !drift && !castsShadow(t, wind.pose)) continue;
       vs.push([t, g, q, d, h, ls, jr, hidden]);
     }
     // nearest first, so crowns behind crowns are rejected by the depth test before they are shaded
@@ -555,6 +569,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         const sc = t.sc * pop(t);
         gl.uniform4f(uh('uTr'), t.x, t.y, t.z, t.rot);
         gl.uniform4f(uh('uTg'), g, sc, t.ph, 0);
+        gl.uniform4fv(uh('uBend'), windCache.get(t).pose);
         gl.uniform4f(uh('uShl'), shl.top, BKD[q.bark] / sc, q.bark, barkV(q));
         gl.uniform1f(uh('uBk'), q.bark);
         gl.uniform3fv(uh('uBc'), q.bc);
@@ -600,6 +615,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       let L = fl ? 0 : z < 7 ? 0 : z < 15 ? 1 : z < 34 ? 2 : 3;
       gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
       gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, 0);
+      gl.uniform4fv(u('uBend'), windCache.get(t).pose);
       if (!sh) {
         gl.uniform1f(u('uBk'), q.bark);
         gl.uniform3fv(u('uBc'), q.bc);
@@ -632,6 +648,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       for (const [t, g, q, m, n, offset] of strips) {
         gl.uniform4f(us('uTr'), t.x, t.y, t.z, t.rot);
         gl.uniform4f(us('uTg'), g, t.sc, t.ph, 0);
+        gl.uniform4fv(us('uBend'), windCache.get(t).pose);
         gl.uniform4f(us('uShl'), -1, 0, 0, barkV(q));
         gl.uniform1f(us('uBk'), q.bark);
         gl.uniform3fv(us('uBc'), q.bc);
@@ -687,11 +704,11 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       // With kc = 1 the rank-based fade is identically 1, so the shader never needs the
       // original cluster index. Falling leaves can travel well beyond the view of their tree.
       const clipped = fl && kc === 1 && !AL.mode && pS === 1 && t.pop == null &&
-        (!jr || ls.amt >= 1) && !DB('noShootCull') && cullShoots(t, q, VP, eye, W.wind, a0, b);
+        (!jr || ls.amt >= 1) && !DB('noShootCull') && cullShoots(t, q, VP, eye, W.wind, windCache.get(t).pose, a0, b);
       const n = clipped ? clipped.n : Math.floor((b - a0 - 1) / k) + 1,
         MC1 = mcOf(nd ? 'nd' : sh ? 'sleaf' : 'leaf'),
-        // WebGL caps a vertex stride at 255 bytes (24*k*M); thinned WebGL draws fall back to one cluster per instance
-        MCn = gl.isGPU || 24 * k * MC1 <= 255 ? MC1 : 1;
+        // WebGL caps a vertex stride at 255 bytes (28*k*M); thinned WebGL draws fall back to one cluster per instance
+        MCn = gl.isGPU || SHOOT_BYTES * k * MC1 <= 255 ? MC1 : 1;
       if (!n) continue;
       const template = nd ? 4 + (kn < 2 ? (d < 8 ? 0 : 1) : kn < 4 ? 2 : kn < 8 ? 3 : 4) : li;
       const draw = { t, g, q, m, ls, jr, b, kc, k, li, nd, kn, a0, clipped, n, MCn, template, transition: nd ? bundle : outline };
@@ -721,6 +738,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
           lk = li === 2 ? Math.sqrt(q.nl / 3) * 0.94 : 1;
         gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
         gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, transition);
+        gl.uniform4fv(u('uBend'), windCache.get(t).pose);
         // young trees carry few leaves per shoot: retire the same random leaves the autumn drop would, so they fill in smoothly with age
         gl.uniform4f(u('uLf'), q.L * pS, q.W * pS, (ls.amt * (q.ever ? 1 : lerp(0.07, 1, ss(0.1, 0.75, g)))) / (pS > 1 ? pS * pS * 10 : 1), ls.aut); // fewer than they are bigger: an open crown of distinct pieces
         gl.uniform4f(u('uSp'), nL, q.twig / lk, pS, q.ty);
@@ -747,7 +765,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
           const F = new Float32Array(m.cb), sc = g * t.sc * pop(t), cs = Math.cos(t.rot), sn = Math.sin(t.rot),
             rr = (q.L * 2.2 + q.twig * 1.2) * sc + 0.05, key = (sh ? 'sh' : clip > -90 ? 'rf' : bk ? 'bk' : 'main') + ck, st = (window.__CS[key] = window.__CS[key] || [0, 0]);
           for (let c = a0; c < b; c += k) {
-            const x = F[c * 6] * sc, y = F[c * 6 + 1] * sc, z = F[c * 6 + 2] * sc;
+            const x = F[c * SHOOT_WORDS] * sc, y = F[c * SHOOT_WORDS + 1] * sc, z = F[c * SHOOT_WORDS + 2] * sc;
             st[0] += L.nv;
             if (vis(VP, cs * x + sn * z + t.x, y + t.y, -sn * x + cs * z + t.z, rr)) st[1] += L.nv;
           }
@@ -836,6 +854,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       const level = detail <= 0 ? 4 : detail <= 1 ? 3 : 5, L = q.m[level];
       gl.uniform4f(u('uTr'), t.x, t.y, t.z, t.rot);
       gl.uniform4f(u('uTg'), g, t.sc * pop(t), t.ph, detail);
+      gl.uniform4fv(u('uBend'), windCache.get(t).pose);
       gl.uniform4f(u('uSp'), q.nl, q.twig, 1, q.ty);
       gl.uniform1f(u('uLife'), q.life);
       gl.uniform1f(u('uH'), q.H);
@@ -849,7 +868,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
         MCn = mcOf(sh ? 'stwig' : 'twig');
       if (b <= a0) continue;
       const clipped = curved && !sh && clip <= -90 && tw.cb && !AL.mode && t.pop == null &&
-        !DB('noShootCull') && cullTwigs(t, q, VP, eye, W.wind, a0, b, tw);
+        !DB('noShootCull') && cullTwigs(t, q, VP, eye, W.wind, windCache.get(t).pose, a0, b, tw);
       const n = clipped ? clipped.n : b - a0;
       if (!n) continue;
       clusters(clipped || tw, MCn, level, clipped ? 0 : a0, 1, n, u);
@@ -1488,6 +1507,7 @@ export function createRenderer(gl, cv, { PG, h, tx, geo, solid, ground }) {
       bakeWood();
     }
     fr++;
+    windFrame++;
     drawn = 0;
     PRO = {};
     for (const k in INV) delete INV[k];

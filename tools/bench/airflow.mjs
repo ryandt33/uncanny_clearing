@@ -1,3 +1,4 @@
+import { SHOOT_WORDS, SHOOT_BYTES } from '../../src/world/branchWind.js';
 // Check the wind integral and the inverse clock used by leaf.vs, including
 // scrubbing and both gales. No browser or hardware acceleration required.
 import assert from 'node:assert/strict';
@@ -92,8 +93,8 @@ for (const k of ['birch', 'oak', 'maple']) {
     p = new Float32Array(cb),
     packed = new Int8Array(cb);
   for (let s = 0; s < n; s++) {
-    const rn = packed[s * 24 + 19] / 254 + 0.5;
-    const [x, y, z] = [17, 31, 57].map((o, j) => Math.floor(p[s * 6 + j] * 1.25 + 7.38 * o));
+    const rn = packed[s * SHOOT_BYTES + 19] / 254 + 0.5;
+    const [x, y, z] = [17, 31, 57].map((o, j) => Math.floor(p[s * SHOOT_WORDS + j] * 1.25 + 7.38 * o));
     const g = hashSlot(x + hashSlot(y + hashSlot(z))) / 4294967296;
     let close = 0;
     for (let i = 0; i < SP[k].nl; i++) {

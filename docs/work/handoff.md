@@ -6,6 +6,8 @@ The next hardware check is 1920 × 1080 on an 8 GB M1 MacBook. Use native Node 2
 
 ## What changed
 
+The [branch motion follow-up](branch-motion.md) describes the updated wind response, leaf stability and measurements after the original handoff.
+
 - The irregular clearing scales in both axes by √2. The nominal radius grew from 29 to 41 m, doubling its area. The stream, pond, paths and close landscape features retain their world positions.
 - [Water and dusk](lighting.md) covers the incoming and outgoing current, ripples, shallow bed, 36 riffle stones and downstream wakes, reflected light, and late-afternoon illumination under tree cover.
 - [Trees](geometry.md) covers curved twigs, smoother bark geometry, finer birch outlines and distant foliage. The [oak and pine scans](../../public/bark/README.md) are included locally.

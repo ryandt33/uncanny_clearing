@@ -1,5 +1,7 @@
+import { TUBE_WORDS, TUBE_BYTES, SHOOT_WORDS, branchForks } from '../../src/world/branchWind.js';
 // Node 22.15+. Deterministic CPU checks for the data submitted to both tree renderers.
 // Run separately from frame-time measurements. No graphics adapter or server is required.
+import { treeWind, windReach } from '../../src/sim/treeWind.js';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
@@ -17,6 +19,48 @@ const { createGeometry } = await import('../../src/gl/geometry.js');
 const { treeShadowTest } = await import('../../src/gl/treeShadows.js');
 const { branchStrips, tubeRanges } = await import('../../src/gl/tube.js');
 hooks.deregister();
+
+// Separate forks may cross in space. The parent links must win, even
+// when two terminal shoots occupy exactly the same position.
+const fork = branchForks(
+  [
+    [0, 0, 0],
+    [0, 3, 0],
+    [0, 6, 0],
+    [-1, 4, 0],
+    [1, 4, 0],
+    [0, 5, 1],
+    [0, 5, 1],
+  ],
+  [-1, 0, 1, 1, 1, 3, 4],
+  [1, 2, -1, 5, 6, -1, -1],
+  (i) => (i === 3 ? 0.1 : 0.02),
+);
+assert.deepEqual([...fork.slice(0, 3)], [0, 0, 0]);
+assert(fork[3] && fork[4] && fork[3] !== fork[4]);
+assert.equal(fork[3], fork[5]);
+assert.equal(fork[4], fork[6]);
+assert(fork[3] >>> 26 < fork[4] >>> 26, 'Thicker limb must have lower compliance');
+assert.equal((fork[3] >>> 8) & 255, 3 * 12);
+
+const tree = { x: 1, z: -3, rot: 1, ph: 2.1, sc: 1.15 };
+const pose = (time, wind, heading = 0) =>
+  treeWind(new Float32Array(4), tree, SP.oak, 1, { wind, wd: [Math.cos(heading), Math.sin(heading)] }, time);
+const initial = pose(22, 1.5);
+assert.deepEqual([...pose(22, 0)], [0, 0, 0, 0]);
+assert.notDeepEqual(pose(23, 1.5), initial);
+assert.deepEqual(pose(22, 1.5), initial, 'Pose depends on camera or on previous frames');
+for (let i = 0; i < 900; i++) {
+  const a = pose(i / 30, 1.5),
+    b = pose(i / 30, 0.2);
+  assert(a.every(Number.isFinite));
+  assert(Math.hypot(...a) > Math.hypot(...b));
+  assert(windReach(12, 6, 1.5, a) <= windReach(12, 6, 1.5));
+}
+// A late change in weather heading rotates the load smoothly, without
+// multiplying the angle change by the age of the scene.
+const long = pose(86400, 1);
+assert(Math.hypot(...pose(86400, 1, 0.001).map((v, i) => v - long[i])) < 0.0011 * Math.hypot(...long));
 
 // Capture generated template buffers directly. Verify all index streams, including
 // the four-cluster copies, fit their vertex buffers and every retained needle is
@@ -76,11 +120,11 @@ function checkStrips(mesh, tubes) {
         for (const endpoint of [0, 2]) {
           const ring = tubes.indices[i + endpoint],
             pair = strips.indices[k + endpoint];
-          assert((pair + 2) * 52 <= strips.vertices.byteLength);
-          for (const field of [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12]) {
-            const expected = f[13 * ring + field];
-            assert.equal(g[13 * pair + field], expected);
-            assert.equal(g[13 * (pair + 1) + field], expected);
+          assert((pair + 2) * TUBE_BYTES <= strips.vertices.byteLength);
+          for (const field of [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13]) {
+            const expected = f[TUBE_WORDS * ring + field];
+            assert.equal(g[TUBE_WORDS * pair + field], expected);
+            assert.equal(g[TUBE_WORDS * (pair + 1) + field], expected);
           }
         }
         stripSegments++;
@@ -94,6 +138,7 @@ function checkStrips(mesh, tubes) {
 
 // Every omitted tube quad has both rings collapsed for the *entire* age bin.
 // A single live ring is sufficient for one of its triangles to be visible.
+let attachedShoots = 0;
 let quads = 0,
   meshes = 0,
   sourceBytes = 0,
@@ -110,6 +155,21 @@ for (const key of Object.keys(SP)) {
     const { vertices, indices, ranges } = tubes;
     const f = new Float32Array(mesh.vb);
     const index = mesh.ix;
+    const tubeWords = new Uint32Array(mesh.vb);
+    const shootWords = new Uint32Array(mesh.cb);
+    const pivots = new Set();
+    for (let i = 0; i < mesh.lod[0]; i += 6) {
+      const start = tubeWords[index[i] * TUBE_WORDS + 13];
+      const end = tubeWords[index[i + 2] * TUBE_WORDS + 13];
+      assert.equal(start, end, 'A limb changed its pivot between rings');
+      assert(!start || (start >>> 24 >= 64 && start >>> 24 <= 95));
+      pivots.add(start);
+    }
+    for (let i = 0; i < mesh.n; i++) {
+      const word = shootWords[i * SHOOT_WORDS + 6];
+      assert(pivots.has(word), 'Shoot pivot absent from its tree');
+      if (word) attachedShoots++;
+    }
     meshes++;
     sourceBytes += mesh.vb.byteLength + mesh.ix.byteLength;
     uploadBytes += vertices.byteLength + indices.byteLength;
@@ -126,12 +186,12 @@ for (const key of Object.keys(SP)) {
             for (let corner = 0; corner < 6; corner++) {
               const v = indices[k++];
               assert.equal(v, index[q + corner]);
-              assert((v + 1) * 52 <= vertices.byteLength);
+              assert((v + 1) * TUBE_BYTES <= vertices.byteLength);
               if (indices.BYTES_PER_ELEMENT === 2) assert(v !== 65535);
             }
           } else {
             for (let corner = 0; corner < 6; corner++) {
-              const v = index[q + corner] * 13;
+              const v = index[q + corner] * TUBE_WORDS;
               assert(f[v + 7] > hi || f[v + 8] + 0.05 < lo, 'Skipped a potentially live branch');
             }
           }
@@ -177,7 +237,7 @@ for (let v = 0; v < 1024; v++) {
     }
   }
 }
-assert(samples && rejected);
+assert(samples && rejected && attachedShoots > 1000);
 console.log({
   templates: templates.size,
   ranks,
@@ -187,6 +247,7 @@ console.log({
   uploadBytes,
   stripSegments,
   stripBytes,
+  attachedShoots,
   rejected,
   samples,
 });

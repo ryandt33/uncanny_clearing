@@ -145,8 +145,8 @@ function naga(glsl, kind, dir, name) {
   let w = readFileSync(o, 'utf8');
   // The camera depth and colour draws compare for exact equality.
   // Preserve the same position across both pipelines on every adapter.
-  if (kind === 'vert' && (name === 'solid' || name === 'solidS')) {
-    if (!w.includes('@builtin(position)')) throw Error('Missing solid position');
+  if (kind === 'vert' && ['solid', 'solidS', 'leaf', 'leafP', 'leafSN', 'leafSNP'].includes(name)) {
+    if (!w.includes('@builtin(position)')) throw Error('Missing vertex position for ' + name);
     w = w.replace('@builtin(position)', '@invariant @builtin(position)');
   }
   // gath(uv) stubs (see shmm.fs) become real gathers of the stub's texture

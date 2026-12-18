@@ -1,3 +1,5 @@
+import { windReach } from '../sim/treeWind';
+import { TUBE_WORDS, SHOOT_WORDS } from '../world/branchWind';
 // Unanimated local cylinder containing all branch centre lines and shoot origins at every age.
 export function treeBounds({ vb, ix, lod, cb }) {
   const v = new Float32Array(vb), c = new Float32Array(cb);
@@ -8,11 +10,11 @@ export function treeBounds({ vb, ix, lod, cb }) {
     top = Math.max(top, a[i + 1]);
   }
   for (let i = 0; i < lod[0]; i++) n = Math.max(n, ix[i] + 1);
-  for (let i = 0; i < n * 13; i += 13) {
+  for (let i = 0; i < n * TUBE_WORDS; i += TUBE_WORDS) {
     include(v, i);
     include(v, i + 3);
   }
-  for (let i = 0; i < c.length; i += 6) include(c, i);
+  for (let i = 0; i < c.length; i += SHOOT_WORDS) include(c, i);
   return { top, base, radius: Math.sqrt(r2) };
 }
 
@@ -51,17 +53,13 @@ export function treeShadowTest(vp, light, wind, water, width, height, size) {
     }
     return true;
   }
-  return (t) => {
+  return (t, pose) => {
     const { top, base, radius } = t.mesh.bounds, sc = t.sc;
     // Earth meshes. The widest flared trunk ring (including the buried origin) is below
     // 2.1 scaled metres. The shadow pass's three leaf cards and twig sprays extend < 1.6 m.
     const extra = Math.max(2.1 * sc, 1.6);
     const h = top * sc + extra, r = radius * sc + extra;
-    // Absolute displacement envelope of scene.glsl sway(): trunk, downward sag, limbs,
-    // twigs and leaf flutter. No occlusion history or previous camera is involved.
-    const gust = wind * 1.25, bend = gust * h * h * 0.0025,
-      sway = bend + bend * bend / Math.max(2 * h, 1) +
-        gust * (0.014 * r ** 1.5 + 0.008 * r) + wind * 0.07;
+    const sway = windReach(h,r,wind,pose);
     const e = extra + sway + pad;
     const y = t.y + 0.5 * (top + base) * sc, half = 0.5 * (top - base) * sc + e,
       rad = radius * sc + e;

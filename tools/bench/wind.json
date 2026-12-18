@@ -1,0 +1,7 @@
+[
+  {"name":"oakfork","S":{"T":42.795,"tod":14,"wx":"cloudy","t":12,"play":false},"cam":{"x":0,"z":0,"h":4.3,"d":7,"yaw":0.60,"pitch":-0.24}},
+  {"name":"oaktips","S":{"T":42.795,"tod":14,"wx":"storm","t":12,"play":false},"cam":{"x":0,"z":0,"h":5.1,"d":4.8,"yaw":2.2,"pitch":-0.22}},
+  {"name":"birch","S":{"T":30.46,"tod":14,"wx":"cloudy","t":12,"play":false},"cam":{"x":-12.5,"z":13.5,"h":6.2,"d":6.5,"yaw":0.6,"pitch":-0.32}},
+  {"name":"pine","S":{"T":30.47,"tod":15,"wx":"fair","t":10,"play":false},"cam":{"x":-6.63,"z":0.91,"h":6.8,"d":3.5,"yaw":2.21,"pitch":-0.1}},
+  {"name":"leaves","S":{"T":30.44,"tod":15,"wx":"fair","t":10,"play":false},"cam":{"x":0,"z":0,"h":4,"d":4.5,"yaw":0.6,"pitch":0.04}}
+]

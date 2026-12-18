@@ -1,4 +1,5 @@
 import { TAU, setSeed, rr, rnd, n2, hash, clamp, lerp, ss, add, sub, mul, nrm, cross, dot, len, rdir } from '../core/math';
+import { TUBE_WORDS, TUBE_BYTES, SHOOT_WORDS, SHOOT_BYTES, branchForks } from './branchWind';
 import { SP } from './species';
 
 // ===== a tree grown stage by stage: the crown envelope rises and widens, new shoots compete for the space it opens,
@@ -217,6 +218,7 @@ export function growTree(sd, k, fair = true) {
       pos[i] = add(add(c, a, w * db), b, w * da);
     }
   }
+  const forks = branchForks(pos, par, main, rad);
   // branch mesh
   const ch = [];
   const mk = (a, i) => {
@@ -238,7 +240,8 @@ export function growTree(sd, k, fair = true) {
     nv += (q.c.length + 3) * (q.S + 1); // +3: a branch-union sweep can add up to three rings
     ni += (q.c.length + 2) * q.S * 6;
   }
-  const vb = new ArrayBuffer(nv * 52),
+  const vb = new ArrayBuffer(nv * TUBE_BYTES),
+    forkWords = new Uint32Array(vb),
     F = new Float32Array(vb),
     I8 = new Int8Array(vb),
     ix = new Uint32Array(ni);
@@ -257,6 +260,7 @@ export function growTree(sd, k, fair = true) {
     const c = q.c,
       S = q.S,
       trunk = !q.b,
+      fork = forks[c[1]],
       circ = q.r * TAU * 1.25,
       rep = circ > 0.75 ? Math.max(1, Math.round(circ)) : circ,
       mir = circ <= 0.75,
@@ -342,8 +346,9 @@ export function growTree(sd, k, fair = true) {
       for (let j = 0; j <= S; j++, v++) {
         const an = (j / S) * TAU,
           d = add(mul(u, Math.cos(an)), bi, Math.sin(an)),
-          o = v * 13,
-          B = v * 52 + 24;
+          o = v * TUBE_WORDS,
+          B = v * TUBE_BYTES + 24;
+        forkWords[o + 13] = fork;
         F[o] = P[0];
         F[o + 1] = P[1];
         F[o + 2] = P[2];
@@ -393,25 +398,27 @@ export function growTree(sd, k, fair = true) {
       if (hash(i * 8 + j, (sd * 977 + 131) | 0) > keep) continue;
       // shoots carry on roughly along their branch, so twigs and their leaves read as attached growth, not loose sticks
       const d = nrm(add(add(add(mul(bd, 1.0), rdir(), 0.5), out, 0.2), [0, s.ty === 4 ? 0.1 : 0.12, 0]));
-      cl.push([pos[i], tb[i] + rnd() * 0.012, d, rnd() * 2 - 1, td[i]]);
+      cl.push([pos[i], tb[i] + rnd() * 0.012, d, rnd() * 2 - 1, td[i], forks[i]]);
     }
   }
   cl.sort((a, b) => a[1] - b[1]);
-  const cb = new ArrayBuffer(cl.length * 24),
+  const cb = new ArrayBuffer(cl.length * SHOOT_BYTES),
+    shootForks = new Uint32Array(cb),
     CF = new Float32Array(cb),
     C8 = new Int8Array(cb),
     tbs = new Float32Array(cl.length);
   cl.forEach((c, i) => {
-    const o = i * 6;
+    const o = i * SHOOT_WORDS;
     CF[o] = c[0][0];
     CF[o + 1] = c[0][1];
     CF[o + 2] = c[0][2];
     CF[o + 3] = c[1];
-    C8[i * 24 + 16] = c[2][0] * 127;
-    C8[i * 24 + 17] = c[2][1] * 127;
-    C8[i * 24 + 18] = c[2][2] * 127;
-    C8[i * 24 + 19] = c[3] * 127;
+    C8[i * SHOOT_BYTES + 16] = c[2][0] * 127;
+    C8[i * SHOOT_BYTES + 17] = c[2][1] * 127;
+    C8[i * SHOOT_BYTES + 18] = c[2][2] * 127;
+    C8[i * SHOOT_BYTES + 19] = c[3] * 127;
     CF[o + 5] = c[4];
+    shootForks[o + 6] = c[5];
     tbs[i] = c[1];
   });
   return { vb, ix, lod: [w, lod[0], lod[1], lod[2]], cb, tbs, n: cl.length, nodes: n, shell };
@@ -434,7 +441,7 @@ export function buildShell(sh, top = 5, S = 96, step = 0.015) {
     }
     if (b.P[1] >= top || i + 2 === R.length) L.push(b);
   }
-  const vb = new ArrayBuffer(L.length * (S + 1) * 52),
+  const vb = new ArrayBuffer(L.length * (S + 1) * TUBE_BYTES),
     F = new Float32Array(vb),
     I8 = new Int8Array(vb),
     ix = new Uint32Array(Math.max(0, L.length - 1) * S * 6);
@@ -445,8 +452,8 @@ export function buildShell(sh, top = 5, S = 96, step = 0.015) {
     for (let j = 0; j <= S; j++, v++) {
       const an = (j / S) * TAU,
         d = add(mul(u, Math.cos(an)), bi, Math.sin(an)),
-        o = v * 13,
-        B = v * 52 + 24;
+        o = v * TUBE_WORDS,
+        B = v * TUBE_BYTES + 24;
       F.set(P, o);
       F.set(Q, o + 3);
       I8[B] = d[0] * 127;

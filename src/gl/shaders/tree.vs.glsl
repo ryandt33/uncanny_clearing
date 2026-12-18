@@ -1,4 +1,4 @@
-layout(location=0)in vec3 aP;layout(location=1)in vec3 aQ;layout(location=2)in vec4 aN;layout(location=3)in vec4 aT;layout(location=4)in vec2 aU;
+layout(location=0)in vec3 aP;layout(location=1)in vec3 aQ;layout(location=2)in vec4 aN;layout(location=3)in vec4 aT;layout(location=4)in vec2 aU;layout(location=5)in float aFork;
 uniform vec4 uTr;uniform vec4 uTg;uniform vec4 uShl; // shell: top (local y), relief depth (local units), bark layer, vertical scale
 out vec3 vP,vN;out vec2 vU;out float vR;out vec3 vO;
 void main(){float g=uTg.x;float f=clamp((g-aT.w)/max(aT.x-aT.w,1e-4),0.,1.);vec3 c=mix(aQ,aP,f);
@@ -37,8 +37,9 @@ void main(){float g=uTg.x;float f=clamp((g-aT.w)/max(aT.x-aT.w,1e-4),0.,1.);vec3
  if(uPap>.5)r*=smoothstep(.010,.024,r*uTg.y);/* cut paper: only the bigger limbs, as a hand would cut them; the thin ones taper to nothing (in the vertex shader, so early depth stays on) */
  float cs=cos(uTr.w),sn=sin(uTr.w);
 #endif
- vec3 l=alW((c+n*r)*uTg.y,uTr);l+=sway(l,uTg.z,uTr);
+ vec3 l=alW((c+n*r)*uTg.y,uTr);vec3 spin;l+=sway(l,c.y*uTg.y,aFork,uTg.y,spin);
 #ifdef BRANCH
  n=normalize(.9*n+.46*face);
 #endif
+ n=turned(n,spin);
  vP=vec3(cs*l.x+sn*l.z,l.y,-sn*l.x+cs*l.z)+uTr.xyz;vN=vec3(cs*n.x+sn*n.z,n.y,-sn*n.x+cs*n.z);vU=uv;vR=r*uTg.y;vO=l;gl_Position=uVP*vec4(vP,1);}
